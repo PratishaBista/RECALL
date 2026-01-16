@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Raindrop Reminder</title>
+  <meta name="description" content="Recurring reminders to revisit your Raindrop.io bookmarks.">
+  <meta name="theme-color" content="#f5f7fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#10151c" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-180.png">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <main id="welcome" class="welcome" hidden>
+    <img src="/icons/icon.svg" alt="" width="72" height="72">
+    <h1>Raindrop Reminder</h1>
+    <p>Get reminded of the bookmarks you saved and never went back to.</p>
+    <button id="sign-in" class="primary">Connect Raindrop.io</button>
+    <p class="hint">Your bookmarks stay in Raindrop.io. You can disconnect and delete your data at any time.</p>
+  </main>
+
+  <div id="app" hidden>
+    <header>
+      <img src="/icons/icon.svg" alt="" width="32" height="32">
+      <h1>Raindrop Reminder</h1>
+      <button id="sign-out" class="quiet">Sign out</button>
+    </header>
+
+    <main>
+      <section class="status" aria-live="polite">
+        <span id="status-dot" class="dot"></span>
+        <div>
+          <strong id="status-title"></strong>
+          <span id="status-detail" class="muted"></span>
+        </div>
+        <button id="reconnect" hidden>Reconnect</button>
+      </section>
+
+      <section id="push-card" class="callout" hidden>
+        <div>
+          <strong id="push-title"></strong>
+          <p id="push-detail" class="muted"></p>
+        </div>
+        <button id="push-enable" class="primary">Turn on</button>
+      </section>
+
+      <section id="recent-section" hidden>
+        <h2>Ready to revisit</h2>
+        <ul id="recent" class="bookmarks"></ul>
+      </section>
+
+      <section>
+        <h2>Upcoming <span id="due" class="muted"></span></h2>
+        <ul id="upcoming" class="bookmarks"></ul>
+        <p id="upcoming-empty" class="empty" hidden></p>
+      </section>
+
+      <section>
+        <h2>Settings</h2>
+        <form id="settings" class="card">
+          <label class="row">
+            <span>Send reminders</span>
+            <input type="checkbox" role="switch" name="enabled">
+          </label>
+          <div class="row top">
+            <span id="times-label">At these times</span>
+            <div class="times" role="group" aria-labelledby="times-label">
+              <div id="times"></div>
+              <button type="button" id="add-time" class="quiet">Add a time</button>
+            </div>
+          </div>
+          <label class="row">
+            <span>Time zone</span>
+            <select name="timeZone"></select>
+          </label>
+          <label class="row">
+            <span>Bookmarks each time</span>
+            <select name="bookmarksPerReminder">
+              <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option>
+            </select>
+          </label>
+          <label class="row">
+            <span>Repeat a bookmark after<small>Later if other bookmarks are waiting</small></span>
+            <span class="days"><input type="number" name="intervalDays" min="1" max="365" required inputmode="numeric"> days</span>
+          </label>
+          <label class="row">
+            <span>Keep reminding about revisited bookmarks</span>
+            <input type="checkbox" role="switch" name="remindRevisited">
+          </label>
+          <label class="row" id="revisited-interval">
+            <span>Repeat revisited ones after</span>
+            <span class="days"><input type="number" name="revisitedIntervalDays" min="1" max="365" required inputmode="numeric"> days</span>
+          </label>
+          <div class="row">
+            <span id="settings-status" class="muted" role="status"></span>
+            <button class="primary">Save</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="device" class="card" hidden>
+        <div class="row">
+          <span>Notifications on this device<small id="device-count"></small></span>
+          <span class="buttons">
+            <button type="button" id="push-test">Send a test</button>
+            <button type="button" id="push-disable">Turn off</button>
+          </span>
+        </div>
+      </section>
+
+      <footer>
+        <button id="delete-account" class="quiet danger">Disconnect and delete my data</button>
+      </footer>
+    </main>
+  </div>
+
+  <div id="toast" role="status" hidden></div>
+
+  <template id="bookmark">
+    <li>
+      <div class="text">
+        <a target="_blank" rel="noopener noreferrer"></a>
+        <span class="muted"></span>
+      </div>
+      <div class="buttons">
+        <button type="button" class="revisited">Revisited</button>
+        <select class="postpone" aria-label="Postpone">
+          <option value="">Postpone</option>
+          <option value="1">Until tomorrow</option>
+          <option value="3">For 3 days</option>
+          <option value="7">For a week</option>
+          <option value="30">For 30 days</option>
+        </select>
+      </div>
+    </li>
+  </template>
+</body>
+</html>
