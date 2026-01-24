@@ -1,0 +1,74 @@
+name: raindrop-reminder
+
+x-app: &app
+  restart: unless-stopped
+  environment: &env
+    ConnectionStrings__Default: Host=db;Database=raindrop_reminder;Username=raindrop_reminder;Password=${POSTGRES_PASSWORD:?see .env.example};GSS Encryption Mode=Disable
+    App__PublicUrl: ${PUBLIC_URL:?see .env.example}
+    Raindrop__ClientId: ${RAINDROP_CLIENT_ID:?see .env.example}
+    Raindrop__ClientSecret: ${RAINDROP_CLIENT_SECRET:?see .env.example}
+    Raindrop__RequireOAuthState: ${RAINDROP_REQUIRE_OAUTH_STATE:-false}
+    Raindrop__SyncIntervalMinutes: ${SYNC_INTERVAL_MINUTES:-10}
+    Vapid__Subject: ${VAPID_SUBJECT:?see .env.example}
+    Vapid__PublicKey: ${VAPID_PUBLIC_KEY:?see .env.example}
+    Vapid__PrivateKey: ${VAPID_PRIVATE_KEY:?see .env.example}
+  volumes:
+    - keys:/keys
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: raindrop_reminder
+      POSTGRES_USER: raindrop_reminder
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?see .env.example}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U raindrop_reminder -d raindrop_reminder"]
+      interval: 5s
+      retries: 10
+
+  migrate:
+    image: raindrop-reminder-web
+    build: { context: ., target: web }
+    command: ["migrate"]
+    environment:
+      ConnectionStrings__Default: Host=db;Database=raindrop_reminder;Username=raindrop_reminder;Password=${POSTGRES_PASSWORD:?see .env.example};GSS Encryption Mode=Disable
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    image: raindrop-reminder-web
+    build: { context: ., target: web }
+    ports:
+      - "127.0.0.1:${PORT:-8080}:8080"
+
+  worker:
+    <<: *app
+    image: raindrop-reminder-worker
+    build: { context: ., target: worker }
+
+  # HTTPS with automatic certificates: docker compose --profile https up -d
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${PUBLIC_URL} --to web:8080
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy:/data
+    depends_on: [web]
+
+volumes:
+  db:
+  keys:
+  caddy:
