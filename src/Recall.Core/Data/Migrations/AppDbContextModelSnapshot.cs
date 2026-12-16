@@ -147,6 +147,10 @@ namespace Recall.Core.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("mirror_requested_at");
 
+                    b.Property<DateTimeOffset?>("MutedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("muted_at");
+
                     b.Property<DateTimeOffset>("NextDueAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("next_due_at");
@@ -181,7 +185,7 @@ namespace Recall.Core.Data.Migrations
 
                     b.HasIndex("UserId", "PostponedUntil", "NextDueAt")
                         .HasDatabaseName("ix_items_queue")
-                        .HasFilter("removed_at IS NULL");
+                        .HasFilter("removed_at IS NULL AND muted_at IS NULL");
 
                     b.ToTable("items", (string)null);
                 });

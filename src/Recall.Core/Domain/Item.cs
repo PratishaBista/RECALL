@@ -35,6 +35,9 @@ public class Item
 
     public bool IsRevisited { get; set; }
 
+    /// <summary>Set when the user never wants to be reminded of this again. Synchronisation leaves it alone.</summary>
+    public DateTimeOffset? MutedAt { get; set; }
+
     /// <summary>Start of the current interval: when it was saved, last reminded about, or marked revisited.</summary>
     public DateTimeOffset CycleStartedAt { get; private set; }
     public DateTimeOffset? PostponedUntil { get; private set; }

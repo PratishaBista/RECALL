@@ -58,7 +58,7 @@ public class ReminderScheduler(AppDbContext db, TimeProvider clock, ILogger<Remi
         // Postponed items go first: the user asked for that date, the rest merely became eligible.
         var items = await db.Items.FromSql($"""
             SELECT * FROM items
-            WHERE user_id = {settings.UserId} AND removed_at IS NULL AND next_due_at <= {now}
+            WHERE user_id = {settings.UserId} AND removed_at IS NULL AND muted_at IS NULL AND next_due_at <= {now}
               AND ({settings.RemindRevisited} OR NOT is_revisited)
             ORDER BY postponed_until, next_due_at
             LIMIT {settings.BookmarksPerReminder}

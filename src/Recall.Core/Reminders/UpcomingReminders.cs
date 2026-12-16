@@ -52,7 +52,7 @@ public class UpcomingReminders(AppDbContext db, TimeProvider clock)
 
     private IQueryable<Item> Eligible(ReminderSettings settings)
     {
-        var query = db.Items.AsNoTracking().Where(i => i.UserId == settings.UserId && i.RemovedAt == null);
+        var query = db.Items.AsNoTracking().Where(i => i.UserId == settings.UserId && i.RemovedAt == null && i.MutedAt == null);
         return settings.RemindRevisited
             ? query
             : query.Where(i => !i.IsRevisited);

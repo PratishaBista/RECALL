@@ -20,6 +20,7 @@ public record PostponeRequest(int Days);
 public static class AppEndpoints
 {
     private const int ListLength = 6;
+    private const int MutedListLength = 200;
 
     public static void MapAppEndpoints(this RouteGroupBuilder api)
     {
@@ -34,17 +35,37 @@ public static class AppEndpoints
             return Results.NoContent();
         });
 
-        secured.MapPost("/bookmarks/{id:guid}/revisited", async (Guid id, ItemActions actions, HttpContext http, CancellationToken ct) =>
-            await actions.MarkRevisitedAsync(http.User.UserId(), id, ct) ? Results.NoContent() : Results.NotFound());
+        MapItemActions(secured.MapGroup("/items/{id:guid}"));
+        MapItemActions(secured.MapGroup("/bookmarks/{id:guid}")); // the old address, still used by notifications already on screen
 
-        secured.MapPost("/bookmarks/{id:guid}/postpone", async (
+        secured.MapGet("/items/muted", async (AppDbContext db, HttpContext http, CancellationToken ct) =>
+        {
+            var userId = http.User.UserId();
+            var items = await db.Items.AsNoTracking()
+                .Where(i => i.UserId == userId && i.MutedAt != null && i.RemovedAt == null)
+                .OrderByDescending(i => i.MutedAt).Take(MutedListLength).ToListAsync(ct);
+            return items.Select(i => ToDto(i, i.MutedAt!.Value));
+        });
+    }
+
+    private static void MapItemActions(RouteGroupBuilder item)
+    {
+        item.MapPost("/revisited", async (Guid id, ItemActions actions, HttpContext http, CancellationToken ct) =>
+            Found(await actions.MarkRevisitedAsync(http.User.UserId(), id, ct)));
+        item.MapPost("/mute", async (Guid id, ItemActions actions, HttpContext http, CancellationToken ct) =>
+            Found(await actions.MuteAsync(http.User.UserId(), id, ct)));
+        item.MapPost("/unmute", async (Guid id, ItemActions actions, HttpContext http, CancellationToken ct) =>
+            Found(await actions.UnmuteAsync(http.User.UserId(), id, ct)));
+        item.MapPost("/postpone", async (
             Guid id, PostponeRequest request, ItemActions actions, HttpContext http, CancellationToken ct) =>
         {
             if (request.Days is < 1 or > ReminderSettings.MaxIntervalDays)
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["days"] = [$"Must be between 1 and {ReminderSettings.MaxIntervalDays}."] });
-            return await actions.PostponeAsync(http.User.UserId(), id, request.Days, ct) ? Results.NoContent() : Results.NotFound();
+            return Found(await actions.PostponeAsync(http.User.UserId(), id, request.Days, ct));
         });
     }
+
+    private static IResult Found(bool found) => found ? Results.NoContent() : Results.NotFound();
 
     /// <summary>Everything the single screen shows, in one request.</summary>
     private static async Task<OverviewDto> GetOverviewAsync(
