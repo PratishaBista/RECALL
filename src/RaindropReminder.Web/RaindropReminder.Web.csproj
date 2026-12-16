@@ -1,7 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
-
-  <ItemGroup>
-    <ProjectReference Include="..\RaindropReminder.Core\RaindropReminder.Core.csproj" />
-  </ItemGroup>
-
-</Project>

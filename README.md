@@ -88,15 +88,15 @@ export Raindrop__ClientId=... Raindrop__ClientSecret=...
 export Vapid__Subject=mailto:you@example.com Vapid__PublicKey=... Vapid__PrivateKey=...
 export ASPNETCORE_URLS=http://localhost:8080
 
-dotnet run --project src/RaindropReminder.Web -- migrate
-dotnet run --project src/RaindropReminder.Web
-dotnet run --project src/RaindropReminder.Worker   # in a second terminal
+dotnet run --project src/Recall.Web -- migrate
+dotnet run --project src/Recall.Web
+dotnet run --project src/Recall.Worker   # in a second terminal
 ```
 
 Changing the database schema:
 
 ```sh
-dotnet ef migrations add <Name> -p src/RaindropReminder.Core -o Data/Migrations
+dotnet ef migrations add <Name> -p src/Recall.Core -o Data/Migrations
 ```
 
 ### Tests
@@ -111,7 +111,7 @@ Docker has to be running: the tests start a real PostgreSQL, because locking, co
 
 | Path | Contents |
 | --- | --- |
-| `src/RaindropReminder.Core` | Domain, database, Raindrop client, sync, reminders, push |
-| `src/RaindropReminder.Web` | Sign-in, JSON API and the PWA in `wwwroot` |
-| `src/RaindropReminder.Worker` | Polling loops that call into Core |
-| `tests/RaindropReminder.Tests` | Unit and integration tests |
+| `src/Recall.Core` | Domain, database, Raindrop client, sync, reminders, push |
+| `src/Recall.Web` | Sign-in, JSON API and the PWA in `wwwroot` |
+| `src/Recall.Worker` | Polling loops that call into Core |
+| `tests/Recall.Tests` | Unit and integration tests |

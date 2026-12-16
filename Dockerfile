@@ -3,14 +3,14 @@ WORKDIR /source
 
 # Restored separately so that code changes reuse the cached packages.
 COPY global.json Directory.Build.props Directory.Packages.props ./
-COPY src/RaindropReminder.Core/*.csproj src/RaindropReminder.Core/
-COPY src/RaindropReminder.Web/*.csproj src/RaindropReminder.Web/
-COPY src/RaindropReminder.Worker/*.csproj src/RaindropReminder.Worker/
-RUN dotnet restore src/RaindropReminder.Web && dotnet restore src/RaindropReminder.Worker
+COPY src/Recall.Core/*.csproj src/Recall.Core/
+COPY src/Recall.Web/*.csproj src/Recall.Web/
+COPY src/Recall.Worker/*.csproj src/Recall.Worker/
+RUN dotnet restore src/Recall.Web && dotnet restore src/Recall.Worker
 
 COPY src/ src/
-RUN dotnet publish src/RaindropReminder.Web -c Release --no-restore -o /out/web \
- && dotnet publish src/RaindropReminder.Worker -c Release --no-restore -o /out/worker
+RUN dotnet publish src/Recall.Web -c Release --no-restore -o /out/web \
+ && dotnet publish src/Recall.Worker -c Release --no-restore -o /out/worker
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS base
 WORKDIR /app
@@ -21,9 +21,9 @@ USER $APP_UID
 
 FROM base AS worker
 COPY --from=build /out/worker .
-ENTRYPOINT ["dotnet", "RaindropReminder.Worker.dll"]
+ENTRYPOINT ["dotnet", "Recall.Worker.dll"]
 
 FROM base AS web
 COPY --from=build /out/web .
 EXPOSE 8080
-ENTRYPOINT ["dotnet", "RaindropReminder.Web.dll"]
+ENTRYPOINT ["dotnet", "Recall.Web.dll"]
