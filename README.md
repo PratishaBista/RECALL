@@ -1,6 +1,6 @@
 # Raindrop Reminder
 
-A small, installable web app that reminds you to go back to the bookmarks you saved in [Raindrop.io](https://raindrop.io).
+A small, installable web app that reminds you to go back to the bookmarks you saved in [Raindrop.io](https://raindrop.io). I didn't want to pay for Raindrop Pro's reminder feature, so I built a self-hosted version myself.
 
 - Connects to your Raindrop.io account and keeps itself in sync. There is nothing to import or refresh.
 - Sends a push notification at the times you choose, with one or a few bookmarks each time.
@@ -115,5 +115,3 @@ Docker has to be running: the tests start a real PostgreSQL, because locking, co
 | `src/RaindropReminder.Web` | Sign-in, JSON API and the PWA in `wwwroot` |
 | `src/RaindropReminder.Worker` | Polling loops that call into Core |
 | `tests/RaindropReminder.Tests` | Unit and integration tests |
-
-The first commit in this repository belongs to an unrelated 3D forest experiment that was replaced by this project.
