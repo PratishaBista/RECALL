@@ -33,6 +33,25 @@ public class ItemActions(AppDbContext db, IEnumerable<IRevisitedMirror> mirrors,
     public Task<bool> PostponeAsync(Guid userId, Guid itemId, int days, CancellationToken ct) =>
         ActAsync(userId, itemId, ReminderOutcome.Postponed, (item, _, now) => item.Postpone(now.AddDays(days)), ct);
 
+    /// <summary>Stops reminders about an item for good. Nothing changes at the service.</summary>
+    public Task<bool> MuteAsync(Guid userId, Guid itemId, CancellationToken ct) =>
+        ActAsync(userId, itemId, ReminderOutcome.Muted, (item, _, now) => item.MutedAt ??= now, ct);
+
+    /// <summary>Puts an item back where it was, including among the reminders that had not been dealt with.</summary>
+    public async Task<bool> UnmuteAsync(Guid userId, Guid itemId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.Settings.FromSql($"SELECT * FROM reminder_settings WHERE user_id = {userId} FOR SHARE").AsNoTracking().SingleAsync(ct);
+        var found = await db.Items.Where(i => i.Id == itemId && i.UserId == userId && i.RemovedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.MutedAt, (DateTimeOffset?)null), ct);
+        if (found == 0) return false;
+
+        await db.Reminders.Where(r => r.ItemId == itemId && r.Outcome == ReminderOutcome.Muted)
+            .ExecuteUpdateAsync(s => s.SetProperty(r => r.Outcome, ReminderOutcome.Pending), ct);
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
     private async Task<bool> ActAsync(
         Guid userId, Guid itemId, ReminderOutcome outcome, Action<Item, ReminderSettings, DateTimeOffset> apply, CancellationToken ct)
     {

@@ -5,6 +5,7 @@ public enum ReminderOutcome
     Pending,
     Revisited,
     Postponed,
+    Muted,
 }
 
 /// <summary>One item surfaced in one notification slot.</summary>

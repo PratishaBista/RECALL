@@ -79,7 +79,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
             // Matches the scheduler's ORDER BY exactly, so picking the next reminder is an index range read.
             e.HasIndex(x => new { x.UserId, x.PostponedUntil, x.NextDueAt })
-                .HasFilter("removed_at IS NULL").HasDatabaseName("ix_items_queue");
+                .HasFilter("removed_at IS NULL AND muted_at IS NULL").HasDatabaseName("ix_items_queue");
 
             e.HasIndex(x => x.MirrorNextAttemptAt)
                 .HasFilter("mirror_requested_at IS NOT NULL").HasDatabaseName("ix_items_pending_mirror");

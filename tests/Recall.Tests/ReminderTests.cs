@@ -149,6 +149,32 @@ public class ReminderTests(PostgresFixture postgres)
     }
 
     [Fact]
+    public async Task A_muted_bookmark_stays_silent_until_it_is_brought_back()
+    {
+        await using var app = await WithBookmarksAsync(1, s => s.IntervalDays = 1);
+        var id = (await app.BookmarkAsync(1)).Id;
+        app.Clock.Advance(TimeSpan.FromHours(1));
+        await ScheduleAsync(app);
+
+        Assert.True(await app.RunAsync<ItemActions, bool>(a => a.MuteAsync(app.UserId, id, default)));
+        Assert.False(await DispatchAsync(app)); // the notification that was waiting is withdrawn
+        Assert.Equal(ReminderOutcome.Muted, (await RemindersAsync(app)).Single().Outcome);
+
+        app.Clock.Advance(TimeSpan.FromDays(2));
+        app.Raindrop.Put(app.Raindrop.Items[1] with { Title = "Edited" });
+        await app.RunAsync<SyncRunner, bool>(s => s.ProcessNextAsync(default));
+        await ScheduleAsync(app);
+        Assert.Single(await RemindersAsync(app));
+        Assert.Equal("Edited", (await app.BookmarkAsync(1)).Title);
+
+        Assert.True(await app.RunAsync<ItemActions, bool>(a => a.UnmuteAsync(app.UserId, id, default)));
+        Assert.Equal(ReminderOutcome.Pending, (await RemindersAsync(app)).Single().Outcome);
+        app.Clock.Advance(TimeSpan.FromDays(1));
+        await ScheduleAsync(app);
+        Assert.Equal(2, (await RemindersAsync(app)).Count);
+    }
+
+    [Fact]
     public async Task Users_cannot_touch_each_others_bookmarks()
     {
         await using var app = await WithBookmarksAsync(1);
@@ -161,6 +187,8 @@ public class ReminderTests(PostgresFixture postgres)
         await app.DbAsync(async db => { db.Add(stranger); return await db.SaveChangesAsync(); });
 
         Assert.False(await app.RunAsync<ItemActions, bool>(a => a.PostponeAsync(stranger.Id, id, 1, default)));
+        Assert.False(await app.RunAsync<ItemActions, bool>(a => a.MuteAsync(stranger.Id, id, default)));
+        Assert.False(await app.RunAsync<ItemActions, bool>(a => a.UnmuteAsync(stranger.Id, id, default)));
     }
 
     [Fact]
