@@ -1,13 +1,13 @@
 {
   "id": "/",
-  "name": "Raindrop Reminder",
-  "short_name": "Reminder",
-  "description": "Recurring reminders to revisit your Raindrop.io bookmarks.",
+  "name": "Recall",
+  "short_name": "Recall",
+  "description": "A reminder system for the things you save and forget.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f5f7fa",
-  "theme_color": "#f5f7fa",
+  "background_color": "#f2f5f3",
+  "theme_color": "#f2f5f3",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
