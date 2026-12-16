@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Recall.Core/Recall.Core.csproj" />
+    <Project Path="src/Recall.Web/Recall.Web.csproj" />
+    <Project Path="src/Recall.Worker/Recall.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Recall.Tests/Recall.Tests.csproj" />
+  </Folder>
+</Solution>

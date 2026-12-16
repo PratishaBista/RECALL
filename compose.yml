@@ -1,3 +1,4 @@
+# Keep this name: Docker derives the volume names from it, and a new one would start with an empty database.
 name: raindrop-reminder
 
 x-app: &app
