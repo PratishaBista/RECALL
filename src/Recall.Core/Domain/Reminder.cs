@@ -7,16 +7,16 @@ public enum ReminderOutcome
     Postponed,
 }
 
-/// <summary>One bookmark surfaced in one notification slot.</summary>
+/// <summary>One item surfaced in one notification slot.</summary>
 public class Reminder
 {
     public Guid Id { get; init; } = Guid.CreateVersion7();
     public Guid UserId { get; init; }
-    public Guid BookmarkId { get; init; }
+    public Guid ItemId { get; init; }
     public DateTimeOffset SlotAt { get; init; }
     public ReminderOutcome Outcome { get; set; }
 
-    public Bookmark Bookmark { get; init; } = null!;
+    public Item Item { get; init; } = null!;
     public List<PushDelivery> Deliveries { get; init; } = [];
 }
 
@@ -39,7 +39,7 @@ public enum DeliveryStatus
     Sending,
     Sent,
     Failed,
-    /// <summary>No longer relevant: the user acted on the bookmark first, or the reminder went stale.</summary>
+    /// <summary>No longer relevant: the user acted on the item first, or the reminder went stale.</summary>
     Cancelled,
 }
 

@@ -56,14 +56,12 @@ public class SettingsService(AppDbContext db, TimeProvider clock)
 
         if (intervalsChanged)
         {
-            // Set-based form of Bookmark.ApplyInterval.
+            // Set-based form of Item.ApplyInterval.
             await db.Database.ExecuteSqlAsync($"""
-                UPDATE bookmarks b
-                SET next_due_at = b.cycle_started_at + make_interval(hours => 24 * CASE
-                    WHEN b.move_requested_at IS NOT NULL OR b.collection_id = c.revisited_collection_id
-                    THEN {input.RevisitedIntervalDays} ELSE {input.IntervalDays} END)
-                FROM raindrop_connections c
-                WHERE c.user_id = b.user_id AND b.user_id = {userId} AND b.postponed_until IS NULL
+                UPDATE items
+                SET next_due_at = cycle_started_at + make_interval(hours => 24 * CASE
+                    WHEN is_revisited THEN {input.RevisitedIntervalDays} ELSE {input.IntervalDays} END)
+                WHERE user_id = {userId} AND postponed_until IS NULL
                 """, ct);
         }
 

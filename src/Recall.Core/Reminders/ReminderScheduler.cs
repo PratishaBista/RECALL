@@ -15,7 +15,7 @@ public class ReminderScheduler(AppDbContext db, TimeProvider clock, ILogger<Remi
     public static readonly TimeSpan DeliveryWindow = TimeSpan.FromHours(12);
 
     /// <summary>
-    /// Processes one due user. Choosing bookmarks, queueing deliveries and advancing to the next slot commit together,
+    /// Processes one due user. Choosing items, queueing deliveries and advancing to the next slot commit together,
     /// so a slot is handled exactly once however many workers run and whenever they crash.
     /// </summary>
     public async Task<bool> ProcessNextAsync(CancellationToken ct)
@@ -50,31 +50,28 @@ public class ReminderScheduler(AppDbContext db, TimeProvider clock, ILogger<Remi
 
     private async Task CreateRemindersAsync(ReminderSettings settings, DateTimeOffset slot, DateTimeOffset now, CancellationToken ct)
     {
-        // Without a device nobody would see the reminder, so the bookmark keeps its place in the queue.
+        // Without a device nobody would see the reminder, so the item keeps its place in the queue.
         var subscriptions = await db.PushSubscriptions
             .Where(s => s.UserId == settings.UserId).Select(s => s.Id).ToListAsync(ct);
         if (subscriptions.Count == 0) return;
 
-        var revisitedId = await db.Connections
-            .Where(c => c.UserId == settings.UserId).Select(c => c.RevisitedCollectionId).SingleAsync(ct);
-
-        // Postponed bookmarks go first: the user asked for that date, the rest merely became eligible.
-        var bookmarks = await db.Bookmarks.FromSql($"""
-            SELECT * FROM bookmarks
+        // Postponed items go first: the user asked for that date, the rest merely became eligible.
+        var items = await db.Items.FromSql($"""
+            SELECT * FROM items
             WHERE user_id = {settings.UserId} AND removed_at IS NULL AND next_due_at <= {now}
-              AND ({settings.RemindRevisited} OR (move_requested_at IS NULL AND collection_id IS DISTINCT FROM {revisitedId}))
+              AND ({settings.RemindRevisited} OR NOT is_revisited)
             ORDER BY postponed_until, next_due_at
             LIMIT {settings.BookmarksPerReminder}
             FOR UPDATE SKIP LOCKED
             """).ToListAsync(ct);
 
-        foreach (var bookmark in bookmarks)
+        foreach (var item in items)
         {
-            bookmark.StartCycle(slot, settings.IntervalFor(bookmark.IsRevisited(revisitedId)));
+            item.StartCycle(slot, settings.IntervalFor(item.IsRevisited));
             db.Reminders.Add(new Reminder
             {
                 UserId = settings.UserId,
-                BookmarkId = bookmark.Id,
+                ItemId = item.Id,
                 SlotAt = slot,
                 Deliveries = [.. subscriptions.Select(id => new PushDelivery
                 {
@@ -85,6 +82,6 @@ public class ReminderScheduler(AppDbContext db, TimeProvider clock, ILogger<Remi
             });
         }
 
-        logger.LogInformation("Queued {Count} reminders for {UserId}", bookmarks.Count, settings.UserId);
+        logger.LogInformation("Queued {Count} reminders for {UserId}", items.Count, settings.UserId);
     }
 }

@@ -5,72 +5,72 @@ using Microsoft.Extensions.Logging;
 using Recall.Core.Data;
 using Recall.Core.Domain;
 
-namespace Recall.Core.Raindrop;
+namespace Recall.Core.Services;
 
-/// <summary>Supplies valid access tokens and owns their refresh.</summary>
-public class RaindropTokenService(
-    AppDbContext db, RaindropOAuthClient oauth, SecretProtector protector, TimeProvider clock, ILogger<RaindropTokenService> logger)
+/// <summary>Supplies valid access tokens for a connection and owns their refresh.</summary>
+public class ConnectionTokens(
+    AppDbContext db, IEnumerable<IOAuthProvider> providers, SecretProtector protector, TimeProvider clock, ILogger<ConnectionTokens> logger)
 {
     private static readonly TimeSpan RefreshBefore = TimeSpan.FromDays(1);
 
-    public void Store(RaindropConnection connection, RaindropTokens tokens)
+    public void Store(Connection connection, OAuthTokens tokens)
     {
-        connection.ProtectedAccessToken = protector.Tokens.Protect(tokens.AccessToken!);
-        connection.ProtectedRefreshToken = protector.Tokens.Protect(tokens.RefreshToken!);
-        connection.AccessTokenExpiresAt = clock.GetUtcNow().AddSeconds(tokens.ExpiresIn);
+        connection.ProtectedAccessToken = protector.Tokens.Protect(tokens.AccessToken);
+        connection.ProtectedRefreshToken = protector.Tokens.Protect(tokens.RefreshToken);
+        connection.AccessTokenExpiresAt = clock.GetUtcNow() + tokens.Lifetime;
         connection.Status = ConnectionStatus.Active;
     }
 
-    /// <summary>Runs a Raindrop call, refreshing the token and retrying once if it is rejected.</summary>
-    public async Task<T> CallAsync<T>(Guid userId, Func<string, Task<T>> call, CancellationToken ct)
+    /// <summary>Runs a call to the service, refreshing the token and retrying once if it is rejected.</summary>
+    public async Task<T> CallAsync<T>(Guid connectionId, Func<string, Task<T>> call, CancellationToken ct)
     {
-        var token = await GetAccessTokenAsync(userId, rejectedToken: null, ct);
+        var token = await GetAccessTokenAsync(connectionId, rejectedToken: null, ct);
         try
         {
             return await call(token);
         }
-        catch (RaindropUnauthorizedException)
+        catch (ServiceUnauthorizedException)
         {
-            token = await GetAccessTokenAsync(userId, rejectedToken: token, ct);
+            token = await GetAccessTokenAsync(connectionId, rejectedToken: token, ct);
         }
 
         try
         {
             return await call(token);
         }
-        catch (RaindropUnauthorizedException)
+        catch (ServiceUnauthorizedException)
         {
             // A brand-new token was refused as well: access has been revoked.
-            await db.Connections.Where(c => c.UserId == userId)
+            await db.Connections.Where(c => c.Id == connectionId)
                 .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, ConnectionStatus.NeedsReconnect), ct);
             throw;
         }
     }
 
-    private async Task<string> GetAccessTokenAsync(Guid userId, string? rejectedToken, CancellationToken ct)
+    private async Task<string> GetAccessTokenAsync(Guid connectionId, string? rejectedToken, CancellationToken ct)
     {
-        var current = await db.Connections.AsNoTracking().SingleAsync(c => c.UserId == userId, ct);
+        var current = await db.Connections.AsNoTracking().SingleAsync(c => c.Id == connectionId, ct);
         if (TryUse(current, rejectedToken) is { } usable) return usable;
 
-        // Raindrop hands out a new refresh token each time, so two concurrent refreshes could invalidate each other.
-        // The row lock serialises them, and whoever waited finds the fresh token on the re-read. The HTTP call inside
-        // the transaction is deliberate; it is bounded by the client timeout and only blocks this user's connection.
+        // A refresh may invalidate the previous refresh token, so two at once could lock us out. The row lock serialises
+        // them, and whoever waited finds the fresh token on the re-read. The HTTP call inside the transaction is
+        // deliberate; it is bounded by the client timeout and only blocks this connection.
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var locked = await db.Connections
-            .FromSql($"SELECT * FROM raindrop_connections WHERE user_id = {userId} FOR UPDATE")
+            .FromSql($"SELECT * FROM connections WHERE id = {connectionId} FOR UPDATE")
             .AsNoTracking().SingleAsync(ct);
         if (TryUse(locked, rejectedToken) is { } refreshedElsewhere) return refreshedElsewhere;
 
-        RaindropTokens? tokens = null;
+        OAuthTokens? tokens = null;
         if (locked.Status == ConnectionStatus.Active && Unprotect(locked.ProtectedRefreshToken) is { } refreshToken)
         {
             try
             {
-                tokens = await oauth.RefreshAsync(refreshToken, ct);
+                tokens = await providers.Single(p => p.Service == locked.Service).RefreshAsync(refreshToken, ct);
             }
-            catch (RaindropUnauthorizedException)
+            catch (ServiceUnauthorizedException)
             {
-                logger.LogWarning("Raindrop refused to refresh the token of user {UserId}; reconnect required", userId);
+                logger.LogWarning("{Service} refused to refresh the token of connection {ConnectionId}; reconnect required", locked.Service, connectionId);
             }
         }
 
@@ -78,17 +78,17 @@ public class RaindropTokenService(
         else locked.Status = ConnectionStatus.NeedsReconnect;
 
         // The old refresh token may already be spent: a shutdown must not discard the new one.
-        await db.Connections.Where(c => c.UserId == userId).ExecuteUpdateAsync(s => s
+        await db.Connections.Where(c => c.Id == connectionId).ExecuteUpdateAsync(s => s
             .SetProperty(c => c.Status, locked.Status)
             .SetProperty(c => c.ProtectedAccessToken, locked.ProtectedAccessToken)
             .SetProperty(c => c.ProtectedRefreshToken, locked.ProtectedRefreshToken)
             .SetProperty(c => c.AccessTokenExpiresAt, locked.AccessTokenExpiresAt), CancellationToken.None);
         await tx.CommitAsync(CancellationToken.None);
 
-        return tokens?.AccessToken ?? throw new RaindropUnauthorizedException("The Raindrop connection has to be renewed by the user.");
+        return tokens?.AccessToken ?? throw new ServiceUnauthorizedException("The connection has to be renewed by the user.");
     }
 
-    private string? TryUse(RaindropConnection connection, string? rejectedToken)
+    private string? TryUse(Connection connection, string? rejectedToken)
     {
         if (connection.Status != ConnectionStatus.Active) return null;
         if (connection.AccessTokenExpiresAt - RefreshBefore <= clock.GetUtcNow()) return null;

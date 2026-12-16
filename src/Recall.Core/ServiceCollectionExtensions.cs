@@ -8,8 +8,9 @@ using Microsoft.Extensions.Options;
 using Polly;
 using Recall.Core.Data;
 using Recall.Core.Push;
-using Recall.Core.Raindrop;
 using Recall.Core.Reminders;
+using Recall.Core.Services;
+using Recall.Core.Services.Raindrop;
 using Recall.Core.Sync;
 
 namespace Recall.Core;
@@ -20,7 +21,6 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddCore(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddOptions<AppOptions>().Bind(configuration.GetSection("App")).ValidateDataAnnotations().ValidateOnStart();
-        services.AddOptions<RaindropOptions>().Bind(configuration.GetSection("Raindrop")).ValidateDataAnnotations().ValidateOnStart();
         services.AddOptions<VapidOptions>().Bind(configuration.GetSection("Vapid")).ValidateDataAnnotations().ValidateOnStart();
 
         services.AddSingleton(TimeProvider.System);
@@ -32,6 +32,31 @@ public static class ServiceCollectionExtensions
             .SetApplicationName("RaindropReminder")
             .PersistKeysToFileSystem(new DirectoryInfo(configuration["App:KeyRingPath"] ?? "keys"));
         services.AddSingleton<SecretProtector>();
+
+        // Retries are persistent, see DeliveryDispatcher. Redirects could lead past the endpoint allowlist.
+        services.AddSingleton<VapidSigner>();
+        services.AddHttpClient<IPushSender, PushSender>(http => http.Timeout = TimeSpan.FromSeconds(15))
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
+
+        services.AddRaindrop(configuration);
+        services.AddScoped<ConnectionTokens>();
+        services.AddScoped<ItemStore>();
+        services.AddScoped<SyncRunner>();
+        services.AddScoped<ReminderScheduler>();
+        services.AddScoped<ItemActions>();
+        services.AddScoped<RevisitedOutbox>();
+        services.AddScoped<SettingsService>();
+        services.AddScoped<UpcomingReminders>();
+        services.AddScoped<PushSubscriptions>();
+        services.AddScoped<DeliveryDispatcher>();
+        services.AddScoped<Retention>();
+        return services;
+    }
+
+    /// <summary>A service consists of its adapter classes and nothing else; the core finds them through the interfaces.</summary>
+    private static void AddRaindrop(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<RaindropOptions>().Bind(configuration.GetSection("Raindrop")).ValidateDataAnnotations().ValidateOnStart();
 
         services.AddHttpClient<RaindropClient>((sp, http) => http.BaseAddress = new Uri(sp.GetRequiredService<IOptions<RaindropOptions>>().Value.ApiBaseUrl))
             .AddStandardResilienceHandler(options =>
@@ -51,29 +76,15 @@ public static class ServiceCollectionExtensions
             });
 
         // No automatic retries: an authorization code and a refresh token may both be single-use.
-        services.AddHttpClient<RaindropOAuthClient>((sp, http) =>
+        services.AddHttpClient<RaindropOAuth>((sp, http) =>
         {
             http.BaseAddress = new Uri(sp.GetRequiredService<IOptions<RaindropOptions>>().Value.OAuthBaseUrl);
             http.Timeout = TimeSpan.FromSeconds(20);
         });
 
-        // Retries are persistent, see DeliveryDispatcher. Redirects could lead past the endpoint allowlist.
-        services.AddSingleton<VapidSigner>();
-        services.AddHttpClient<IPushSender, PushSender>(http => http.Timeout = TimeSpan.FromSeconds(15))
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false });
-
-        services.AddScoped<RaindropTokenService>();
-        services.AddScoped<BookmarkStore>();
-        services.AddScoped<SyncService>();
-        services.AddScoped<ReminderScheduler>();
-        services.AddScoped<BookmarkActions>();
-        services.AddScoped<RevisitedMover>();
-        services.AddScoped<SettingsService>();
-        services.AddScoped<UpcomingReminders>();
-        services.AddScoped<PushSubscriptions>();
-        services.AddScoped<DeliveryDispatcher>();
-        services.AddScoped<Retention>();
-        return services;
+        services.AddTransient<IOAuthProvider>(sp => sp.GetRequiredService<RaindropOAuth>());
+        services.AddScoped<IServiceSync, RaindropSync>();
+        services.AddScoped<IRevisitedMirror, RaindropMirror>();
     }
 
     public static IServiceCollection AddDatabase(this IServiceCollection services, IConfiguration configuration) =>

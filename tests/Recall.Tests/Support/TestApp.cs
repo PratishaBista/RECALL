@@ -7,7 +7,8 @@ using Recall.Core;
 using Recall.Core.Data;
 using Recall.Core.Domain;
 using Recall.Core.Push;
-using Recall.Core.Raindrop;
+using Recall.Core.Services;
+using Recall.Core.Services.Raindrop;
 using Testcontainers.PostgreSql;
 
 namespace Recall.Tests.Support;
@@ -46,8 +47,9 @@ public sealed class TestApp : IAsyncDisposable
     public FakeRaindrop Raindrop { get; }
     public FakePushSender Push { get; } = new();
     public Guid UserId { get; private set; }
+    public Guid ConnectionId { get; private set; }
 
-    private TestApp(string connectionString)
+    private TestApp(string connectionString, Action<IServiceCollection>? addServices)
     {
         Raindrop = new FakeRaindrop(Clock);
         var collection = new ServiceCollection();
@@ -55,6 +57,7 @@ public sealed class TestApp : IAsyncDisposable
         collection.AddCore(new ConfigurationBuilder().AddInMemoryCollection(Configuration(connectionString)).Build());
         ReplaceExternals(collection, Raindrop, Push);
         collection.AddSingleton<TimeProvider>(Clock);
+        addServices?.Invoke(collection);
         services = collection.BuildServiceProvider();
     }
 
@@ -77,28 +80,29 @@ public sealed class TestApp : IAsyncDisposable
     public static void ReplaceExternals(IServiceCollection services, FakeRaindrop raindrop, FakePushSender push)
     {
         services.AddHttpClient<RaindropClient>().ConfigurePrimaryHttpMessageHandler(() => raindrop);
-        services.AddHttpClient<RaindropOAuthClient>().ConfigurePrimaryHttpMessageHandler(() => raindrop);
+        services.AddHttpClient<RaindropOAuth>().ConfigurePrimaryHttpMessageHandler(() => raindrop);
         services.AddSingleton<IPushSender>(push);
         services.AddSingleton<IDataProtectionProvider>(new EphemeralDataProtectionProvider());
     }
 
     /// <summary>Starts from an empty database with one connected user and one subscribed device.</summary>
-    public static async Task<TestApp> CreateAsync(PostgresFixture postgres, Action<ReminderSettings>? configure = null)
+    public static async Task<TestApp> CreateAsync(PostgresFixture postgres, Action<ReminderSettings>? configure = null, Action<IServiceCollection>? addServices = null)
     {
-        var app = new TestApp(postgres.ConnectionString);
+        var app = new TestApp(postgres.ConnectionString, addServices);
         await app.DbAsync(db => db.Users.ExecuteDeleteAsync());
 
         var settings = new ReminderSettings { NextSlotAt = Start.AddHours(1) };
         configure?.Invoke(settings);
         var user = new User
         {
-            RaindropUserId = app.Raindrop.UserId, CreatedAt = Start, Settings = settings,
-            Connection = new RaindropConnection(), Sync = new SyncState { NextSyncAt = Start },
+            CreatedAt = Start, Settings = settings,
+            Connections = [NewConnection(RaindropOAuth.ServiceName, app.Raindrop.UserId.ToString())],
         };
         app.UserId = user.Id;
-        await app.RunAsync<RaindropTokenService, int>(t =>
+        app.ConnectionId = user.Connections[0].Id;
+        await app.RunAsync<ConnectionTokens, int>(t =>
         {
-            t.Store(user.Connection, new RaindropTokens(app.Raindrop.AccessToken, app.Raindrop.RefreshToken, 1209599));
+            t.Store(user.Connections[0], new OAuthTokens(app.Raindrop.AccessToken, app.Raindrop.RefreshToken, TimeSpan.FromDays(14)));
             return Task.FromResult(0);
         });
         await app.DbAsync(async db =>
@@ -127,10 +131,15 @@ public sealed class TestApp : IAsyncDisposable
 
     public Task<T> DbAsync<T>(Func<AppDbContext, Task<T>> action) => RunAsync(action);
 
-    public Task<Bookmark> BookmarkAsync(long raindropId) =>
-        DbAsync(db => db.Bookmarks.AsNoTracking().SingleAsync(b => b.RaindropId == raindropId));
+    public static Connection NewConnection(string service, string account) =>
+        new() { Service = service, ExternalAccountId = account, CreatedAt = Start, Sync = new SyncState { NextSyncAt = Start } };
 
-    public Task<SyncState> SyncStateAsync() => DbAsync(db => db.SyncStates.AsNoTracking().SingleAsync());
+    public Task<Item> BookmarkAsync(long raindropId) =>
+        DbAsync(db => db.Items.AsNoTracking().SingleAsync(i => i.ConnectionId == ConnectionId && i.ExternalId == raindropId.ToString()));
+
+    public Task<RaindropState> RaindropStateAsync() => DbAsync(db => db.Set<RaindropState>().AsNoTracking().SingleAsync());
+
+    public Task<SyncState> SyncStateAsync() => DbAsync(db => db.SyncStates.AsNoTracking().SingleAsync(s => s.ConnectionId == ConnectionId));
 
     public ValueTask DisposeAsync() => services.DisposeAsync();
 }

@@ -23,16 +23,79 @@ namespace Recall.Core.Data.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("Recall.Core.Domain.Bookmark", b =>
+            modelBuilder.Entity("Recall.Core.Domain.Connection", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
-                    b.Property<long>("CollectionId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("collection_id");
+                    b.Property<DateTimeOffset>("AccessTokenExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("access_token_expires_at");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("ExternalAccountId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("external_account_id");
+
+                    b.Property<string>("ProtectedAccessToken")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("protected_access_token");
+
+                    b.Property<string>("ProtectedRefreshToken")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("protected_refresh_token");
+
+                    b.Property<string>("Service")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("service");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Service", "ExternalAccountId")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "Service")
+                        .IsUnique();
+
+                    b.ToTable("connections", (string)null);
+                });
+
+            modelBuilder.Entity("Recall.Core.Domain.Item", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("CollectionRef")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("collection_ref");
+
+                    b.Property<Guid>("ConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("connection_id");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
@@ -47,6 +110,22 @@ namespace Recall.Core.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("domain");
 
+                    b.Property<string>("ExternalId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("external_id");
+
+                    b.Property<bool>("IsRevisited")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_revisited");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("kind");
+
                     b.Property<Guid?>("LastSeenScanId")
                         .HasColumnType("uuid")
                         .HasColumnName("last_seen_scan_id");
@@ -56,17 +135,17 @@ namespace Recall.Core.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("link");
 
-                    b.Property<int>("MoveAttempts")
+                    b.Property<int>("MirrorAttempts")
                         .HasColumnType("integer")
-                        .HasColumnName("move_attempts");
+                        .HasColumnName("mirror_attempts");
 
-                    b.Property<DateTimeOffset?>("MoveNextAttemptAt")
+                    b.Property<DateTimeOffset?>("MirrorNextAttemptAt")
                         .HasColumnType("timestamp with time zone")
-                        .HasColumnName("move_next_attempt_at");
+                        .HasColumnName("mirror_next_attempt_at");
 
-                    b.Property<DateTimeOffset?>("MoveRequestedAt")
+                    b.Property<DateTimeOffset?>("MirrorRequestedAt")
                         .HasColumnType("timestamp with time zone")
-                        .HasColumnName("move_requested_at");
+                        .HasColumnName("mirror_requested_at");
 
                     b.Property<DateTimeOffset>("NextDueAt")
                         .HasColumnType("timestamp with time zone")
@@ -75,10 +154,6 @@ namespace Recall.Core.Data.Migrations
                     b.Property<DateTimeOffset?>("PostponedUntil")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("postponed_until");
-
-                    b.Property<long>("RaindropId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("raindrop_id");
 
                     b.Property<DateTimeOffset?>("RemovedAt")
                         .HasColumnType("timestamp with time zone")
@@ -95,18 +170,20 @@ namespace Recall.Core.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("MoveNextAttemptAt")
-                        .HasDatabaseName("ix_bookmarks_pending_move")
-                        .HasFilter("move_requested_at IS NOT NULL");
+                    b.HasIndex("MirrorNextAttemptAt")
+                        .HasDatabaseName("ix_items_pending_mirror")
+                        .HasFilter("mirror_requested_at IS NOT NULL");
 
-                    b.HasIndex("UserId", "RaindropId")
+                    b.HasIndex("ConnectionId", "ExternalId")
                         .IsUnique();
 
+                    b.HasIndex("ConnectionId", "UserId");
+
                     b.HasIndex("UserId", "PostponedUntil", "NextDueAt")
-                        .HasDatabaseName("ix_bookmarks_queue")
+                        .HasDatabaseName("ix_items_queue")
                         .HasFilter("removed_at IS NULL");
 
-                    b.ToTable("bookmarks", (string)null);
+                    b.ToTable("items", (string)null);
                 });
 
             modelBuilder.Entity("Recall.Core.Domain.PushDelivery", b =>
@@ -195,41 +272,6 @@ namespace Recall.Core.Data.Migrations
                     b.ToTable("push_subscriptions", (string)null);
                 });
 
-            modelBuilder.Entity("Recall.Core.Domain.RaindropConnection", b =>
-                {
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("user_id");
-
-                    b.Property<DateTimeOffset>("AccessTokenExpiresAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("access_token_expires_at");
-
-                    b.Property<string>("ProtectedAccessToken")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("protected_access_token");
-
-                    b.Property<string>("ProtectedRefreshToken")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("protected_refresh_token");
-
-                    b.Property<long?>("RevisitedCollectionId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("revisited_collection_id");
-
-                    b.Property<string>("Status")
-                        .IsRequired()
-                        .HasMaxLength(20)
-                        .HasColumnType("character varying(20)")
-                        .HasColumnName("status");
-
-                    b.HasKey("UserId");
-
-                    b.ToTable("raindrop_connections", (string)null);
-                });
-
             modelBuilder.Entity("Recall.Core.Domain.Reminder", b =>
                 {
                     b.Property<Guid>("Id")
@@ -237,9 +279,9 @@ namespace Recall.Core.Data.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
-                    b.Property<Guid>("BookmarkId")
+                    b.Property<Guid>("ItemId")
                         .HasColumnType("uuid")
-                        .HasColumnName("bookmark_id");
+                        .HasColumnName("item_id");
 
                     b.Property<string>("Outcome")
                         .IsRequired()
@@ -257,11 +299,11 @@ namespace Recall.Core.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BookmarkId");
+                    b.HasIndex("ItemId");
 
                     b.HasIndex("SlotAt");
 
-                    b.HasIndex("UserId", "SlotAt", "BookmarkId")
+                    b.HasIndex("UserId", "SlotAt", "ItemId")
                         .IsUnique();
 
                     b.ToTable("reminders", (string)null);
@@ -328,27 +370,22 @@ namespace Recall.Core.Data.Migrations
 
             modelBuilder.Entity("Recall.Core.Domain.SyncState", b =>
                 {
-                    b.Property<Guid>("UserId")
+                    b.Property<Guid>("ConnectionId")
                         .HasColumnType("uuid")
-                        .HasColumnName("user_id");
-
-                    b.Property<string>("ChangeMarker")
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
-                        .HasColumnName("change_marker");
+                        .HasColumnName("connection_id");
 
                     b.Property<int>("ConsecutiveFailures")
                         .HasColumnType("integer")
                         .HasColumnName("consecutive_failures");
 
+                    b.Property<int>("ExpectedItems")
+                        .HasColumnType("integer")
+                        .HasColumnName("expected_items");
+
                     b.Property<string>("LastError")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)")
                         .HasColumnName("last_error");
-
-                    b.Property<DateTimeOffset?>("LastFullSyncAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("last_full_sync_at");
 
                     b.Property<DateTimeOffset?>("LastSuccessAt")
                         .HasColumnType("timestamp with time zone")
@@ -362,19 +399,7 @@ namespace Recall.Core.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("next_sync_at");
 
-                    b.Property<int>("RemoteCount")
-                        .HasColumnType("integer")
-                        .HasColumnName("remote_count");
-
-                    b.Property<Guid?>("ScanId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("scan_id");
-
-                    b.Property<int>("ScanNextPage")
-                        .HasColumnType("integer")
-                        .HasColumnName("scan_next_page");
-
-                    b.HasKey("UserId");
+                    b.HasKey("ConnectionId");
 
                     b.HasIndex("NextSyncAt");
 
@@ -398,23 +423,58 @@ namespace Recall.Core.Data.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("display_name");
 
-                    b.Property<long>("RaindropUserId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("raindrop_user_id");
-
                     b.HasKey("Id");
-
-                    b.HasIndex("RaindropUserId")
-                        .IsUnique();
 
                     b.ToTable("users", (string)null);
                 });
 
-            modelBuilder.Entity("Recall.Core.Domain.Bookmark", b =>
+            modelBuilder.Entity("Recall.Core.Services.Raindrop.RaindropState", b =>
+                {
+                    b.Property<Guid>("ConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("connection_id");
+
+                    b.Property<string>("ChangeMarker")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("change_marker");
+
+                    b.Property<DateTimeOffset?>("LastFullSyncAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_full_sync_at");
+
+                    b.Property<long?>("RevisitedCollectionId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revisited_collection_id");
+
+                    b.Property<Guid?>("ScanId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("scan_id");
+
+                    b.Property<int>("ScanNextPage")
+                        .HasColumnType("integer")
+                        .HasColumnName("scan_next_page");
+
+                    b.HasKey("ConnectionId");
+
+                    b.ToTable("raindrop_state", (string)null);
+                });
+
+            modelBuilder.Entity("Recall.Core.Domain.Connection", b =>
                 {
                     b.HasOne("Recall.Core.Domain.User", null)
-                        .WithMany()
+                        .WithMany("Connections")
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Recall.Core.Domain.Item", b =>
+                {
+                    b.HasOne("Recall.Core.Domain.Connection", null)
+                        .WithMany()
+                        .HasForeignKey("ConnectionId", "UserId")
+                        .HasPrincipalKey("Id", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
@@ -447,20 +507,11 @@ namespace Recall.Core.Data.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("Recall.Core.Domain.RaindropConnection", b =>
-                {
-                    b.HasOne("Recall.Core.Domain.User", null)
-                        .WithOne("Connection")
-                        .HasForeignKey("Recall.Core.Domain.RaindropConnection", "UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("Recall.Core.Domain.Reminder", b =>
                 {
-                    b.HasOne("Recall.Core.Domain.Bookmark", "Bookmark")
+                    b.HasOne("Recall.Core.Domain.Item", "Item")
                         .WithMany()
-                        .HasForeignKey("BookmarkId")
+                        .HasForeignKey("ItemId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
@@ -470,7 +521,7 @@ namespace Recall.Core.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.Navigation("Bookmark");
+                    b.Navigation("Item");
                 });
 
             modelBuilder.Entity("Recall.Core.Domain.ReminderSettings", b =>
@@ -484,10 +535,25 @@ namespace Recall.Core.Data.Migrations
 
             modelBuilder.Entity("Recall.Core.Domain.SyncState", b =>
                 {
-                    b.HasOne("Recall.Core.Domain.User", null)
+                    b.HasOne("Recall.Core.Domain.Connection", null)
                         .WithOne("Sync")
-                        .HasForeignKey("Recall.Core.Domain.SyncState", "UserId")
+                        .HasForeignKey("Recall.Core.Domain.SyncState", "ConnectionId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Recall.Core.Services.Raindrop.RaindropState", b =>
+                {
+                    b.HasOne("Recall.Core.Domain.Connection", null)
+                        .WithOne()
+                        .HasForeignKey("Recall.Core.Services.Raindrop.RaindropState", "ConnectionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Recall.Core.Domain.Connection", b =>
+                {
+                    b.Navigation("Sync")
                         .IsRequired();
                 });
 
@@ -498,13 +564,9 @@ namespace Recall.Core.Data.Migrations
 
             modelBuilder.Entity("Recall.Core.Domain.User", b =>
                 {
-                    b.Navigation("Connection")
-                        .IsRequired();
+                    b.Navigation("Connections");
 
                     b.Navigation("Settings")
-                        .IsRequired();
-
-                    b.Navigation("Sync")
                         .IsRequired();
                 });
 #pragma warning restore 612, 618

@@ -4,7 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 
-namespace Recall.Core.Raindrop;
+namespace Recall.Core.Services.Raindrop;
 
 /// <summary>Typed client for the parts of the Raindrop REST API this application uses.</summary>
 public class RaindropClient(HttpClient http, TimeProvider clock)
@@ -93,9 +93,9 @@ public class RaindropClient(HttpClient http, TimeProvider clock)
         switch (response.StatusCode)
         {
             case HttpStatusCode.Unauthorized:
-                throw new RaindropUnauthorizedException("Raindrop rejected the access token.");
+                throw new ServiceUnauthorizedException("Raindrop rejected the access token.");
             case HttpStatusCode.TooManyRequests:
-                throw new RaindropRateLimitedException(ReadReset(response.Headers) ?? clock.GetUtcNow().AddMinutes(1));
+                throw new ServiceRateLimitedException(ReadReset(response.Headers) ?? clock.GetUtcNow().AddMinutes(1));
         }
 
         response.EnsureSuccessStatusCode();
