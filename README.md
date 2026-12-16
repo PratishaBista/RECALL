@@ -111,7 +111,7 @@ Docker has to be running: the tests start a real PostgreSQL, because locking, co
 
 | Path | Contents |
 | --- | --- |
-| `src/Recall.Core` | Domain, database, Raindrop client, sync, reminders, push |
+| `src/Recall.Core` | Domain, database, sync, reminders, push, and the Raindrop adapter under `Services` |
 | `src/Recall.Web` | Sign-in, JSON API and the PWA in `wwwroot` |
 | `src/Recall.Worker` | Polling loops that call into Core |
 | `tests/Recall.Tests` | Unit and integration tests |
