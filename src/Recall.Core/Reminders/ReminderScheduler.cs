@@ -6,7 +6,7 @@ using Recall.Core.Domain;
 namespace Recall.Core.Reminders;
 
 /// <summary>Turns elapsed notification slots into reminders and queued deliveries.</summary>
-public class ReminderScheduler(AppDbContext db, TimeProvider clock, ILogger<ReminderScheduler> logger)
+public class ReminderScheduler(AppDbContext db, ReminderQueue queue, TimeProvider clock, ILogger<ReminderScheduler> logger)
 {
     /// <summary>After an outage, slots older than this are dropped rather than delivered at an odd hour.</summary>
     public static readonly TimeSpan MaxLateness = TimeSpan.FromHours(3);
@@ -56,14 +56,12 @@ public class ReminderScheduler(AppDbContext db, TimeProvider clock, ILogger<Remi
         if (subscriptions.Count == 0) return;
 
         // Postponed items go first: the user asked for that date, the rest merely became eligible.
-        var items = await db.Items.FromSql($"""
-            SELECT * FROM items
-            WHERE user_id = {settings.UserId} AND removed_at IS NULL AND muted_at IS NULL AND next_due_at <= {now}
-              AND ({settings.RemindRevisited} OR NOT is_revisited)
-            ORDER BY postponed_until, next_due_at
-            LIMIT {settings.BookmarksPerReminder}
-            FOR UPDATE SKIP LOCKED
-            """).ToListAsync(ct);
+        // Whatever makes an item eligible or due waits for the settings lock, so nothing changes in between.
+        var chosen = await queue.Eligible(settings).Where(i => i.NextDueAt <= now)
+            .OrderBy(i => i.PostponedUntil).ThenBy(i => i.NextDueAt).ThenBy(i => i.Id)
+            .Select(i => i.Id).Take(settings.BookmarksPerReminder).ToArrayAsync(ct);
+        var items = await db.Items
+            .FromSql($"SELECT * FROM items WHERE id = ANY({chosen}) AND removed_at IS NULL ORDER BY id FOR UPDATE").ToListAsync(ct);
 
         foreach (var item in items)
         {

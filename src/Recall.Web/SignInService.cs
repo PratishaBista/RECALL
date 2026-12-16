@@ -37,6 +37,7 @@ public class SignInService(AppDbContext db, ConnectionTokens connectionTokens, T
                 ExternalAccountId = account.Id,
                 CreatedAt = now,
                 Sync = new SyncState(),
+                Settings = new ConnectionSettings(),
             };
             user = new User { CreatedAt = now, Settings = settings, Connections = [connection] };
             db.Users.Add(user);

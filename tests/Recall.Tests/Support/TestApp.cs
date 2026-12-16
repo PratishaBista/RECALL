@@ -132,7 +132,7 @@ public sealed class TestApp : IAsyncDisposable
     public Task<T> DbAsync<T>(Func<AppDbContext, Task<T>> action) => RunAsync(action);
 
     public static Connection NewConnection(string service, string account) =>
-        new() { Service = service, ExternalAccountId = account, CreatedAt = Start, Sync = new SyncState { NextSyncAt = Start } };
+        new() { Service = service, ExternalAccountId = account, CreatedAt = Start, Sync = new SyncState { NextSyncAt = Start }, Settings = new() };
 
     public Task<Item> BookmarkAsync(long raindropId) =>
         DbAsync(db => db.Items.AsNoTracking().SingleAsync(i => i.ConnectionId == ConnectionId && i.ExternalId == raindropId.ToString()));

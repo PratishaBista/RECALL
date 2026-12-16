@@ -42,6 +42,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ConnectionTokens>();
         services.AddScoped<ItemStore>();
         services.AddScoped<SyncRunner>();
+        services.AddScoped<ReminderQueue>();
+        services.AddScoped<CollectionChoices>();
         services.AddScoped<ReminderScheduler>();
         services.AddScoped<ItemActions>();
         services.AddScoped<RevisitedOutbox>();

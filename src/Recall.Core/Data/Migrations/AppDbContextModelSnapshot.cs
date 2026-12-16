@@ -81,6 +81,21 @@ namespace Recall.Core.Data.Migrations
                     b.ToTable("connections", (string)null);
                 });
 
+            modelBuilder.Entity("Recall.Core.Domain.ConnectionSettings", b =>
+                {
+                    b.Property<Guid>("ConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("connection_id");
+
+                    b.Property<bool>("IncludeNewCollections")
+                        .HasColumnType("boolean")
+                        .HasColumnName("include_new_collections");
+
+                    b.HasKey("ConnectionId");
+
+                    b.ToTable("connection_settings", (string)null);
+                });
+
             modelBuilder.Entity("Recall.Core.Domain.Item", b =>
                 {
                     b.Property<Guid>("Id")
@@ -188,6 +203,36 @@ namespace Recall.Core.Data.Migrations
                         .HasFilter("removed_at IS NULL AND muted_at IS NULL");
 
                     b.ToTable("items", (string)null);
+                });
+
+            modelBuilder.Entity("Recall.Core.Domain.ItemCollection", b =>
+                {
+                    b.Property<Guid>("ConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("connection_id");
+
+                    b.Property<string>("Ref")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("ref");
+
+                    b.Property<bool>("Excluded")
+                        .HasColumnType("boolean")
+                        .HasColumnName("excluded");
+
+                    b.Property<string>("ParentRef")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("parent_ref");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("title");
+
+                    b.HasKey("ConnectionId", "Ref");
+
+                    b.ToTable("collections", (string)null);
                 });
 
             modelBuilder.Entity("Recall.Core.Domain.PushDelivery", b =>
@@ -473,12 +518,30 @@ namespace Recall.Core.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Recall.Core.Domain.ConnectionSettings", b =>
+                {
+                    b.HasOne("Recall.Core.Domain.Connection", null)
+                        .WithOne("Settings")
+                        .HasForeignKey("Recall.Core.Domain.ConnectionSettings", "ConnectionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Recall.Core.Domain.Item", b =>
                 {
                     b.HasOne("Recall.Core.Domain.Connection", null)
                         .WithMany()
                         .HasForeignKey("ConnectionId", "UserId")
                         .HasPrincipalKey("Id", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Recall.Core.Domain.ItemCollection", b =>
+                {
+                    b.HasOne("Recall.Core.Domain.Connection", null)
+                        .WithMany()
+                        .HasForeignKey("ConnectionId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
@@ -557,6 +620,9 @@ namespace Recall.Core.Data.Migrations
 
             modelBuilder.Entity("Recall.Core.Domain.Connection", b =>
                 {
+                    b.Navigation("Settings")
+                        .IsRequired();
+
                     b.Navigation("Sync")
                         .IsRequired();
                 });

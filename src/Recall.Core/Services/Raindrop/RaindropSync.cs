@@ -38,7 +38,7 @@ public class RaindropSync(
             if (!fullScanDue && stats.ChangeMarker is not null
                 && stats.ChangeMarker == state.ChangeMarker && stats.Count == connection.Sync.ExpectedItems) return null;
 
-            await EnsureRevisitedCollectionAsync(connection, state, ct);
+            await SyncCollectionsAsync(connection, state, ct);
 
             if (!fullScanDue && await TryIncrementalAsync(connection, state, ct))
             {
@@ -131,22 +131,29 @@ public class RaindropSync(
         return true;
     }
 
-    /// <summary>Finds the collection by id, then by name, and creates it only if neither exists.</summary>
-    private async Task EnsureRevisitedCollectionAsync(Connection connection, RaindropState state, CancellationToken ct)
+    /// <summary>
+    /// Copies the list of collections. Revisited is found by id, then by name, and created only if neither exists.
+    /// </summary>
+    private async Task SyncCollectionsAsync(Connection connection, RaindropState state, CancellationToken ct)
     {
         var known = state.RevisitedCollectionId;
         var roots = await tokens.CallAsync(connection.Id, t => raindrop.GetRootCollectionsAsync(t, ct), ct);
-        if (known is not null && roots.Any(c => c.Id == known)) return;
-
         var children = await tokens.CallAsync(connection.Id, t => raindrop.GetChildCollectionsAsync(t, ct), ct);
-        if (known is not null && children.Any(c => c.Id == known)) return;
+        List<RaindropCollection> all = [.. roots, .. children];
 
-        var match = roots.Concat(children)
-            .FirstOrDefault(c => string.Equals(c.Title?.Trim(), RevisitedTitle, StringComparison.OrdinalIgnoreCase))
+        var match = all.FirstOrDefault(c => c.Id == known)
+            ?? all.FirstOrDefault(c => string.Equals(c.Title?.Trim(), RevisitedTitle, StringComparison.OrdinalIgnoreCase))
             ?? await tokens.CallAsync(connection.Id, t => raindrop.CreateCollectionAsync(t, RevisitedTitle, ct), ct);
 
         state.RevisitedCollectionId = match.Id;
         await db.SaveChangesAsync(ct);
+
+        // Revisited has a setting of its own and is not something to choose here.
+        await store.SaveCollectionsAsync(connection,
+        [
+            new(Unsorted.ToString(), null, "Unsorted"),
+            .. all.Where(c => c.Id != match.Id).Select(c => new RemoteCollection(c.Id.ToString(), c.Parent?.Id.ToString(), c.Title)),
+        ], ct);
     }
 
     private static List<RemoteItem> Map(IReadOnlyList<RaindropItem> items, RaindropState state) =>

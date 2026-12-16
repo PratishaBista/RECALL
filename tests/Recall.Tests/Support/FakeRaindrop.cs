@@ -12,6 +12,7 @@ public class FakeRaindrop(TimeProvider clock) : HttpMessageHandler
 
     public Dictionary<long, Item> Items { get; } = [];
     public Dictionary<long, string> Collections { get; } = [];
+    public Dictionary<long, long> Parents { get; } = [];
     public List<string> Requests { get; } = [];
     public string AccessToken { get; set; } = "access-1";
     public string RefreshToken { get; set; } = "refresh-1";
@@ -61,8 +62,8 @@ public class FakeRaindrop(TimeProvider clock) : HttpMessageHandler
                 ["meta"] = new JsonObject { ["changedBookmarksDate"] = $"change-{changes}" },
             }),
             ("GET", "raindrops/0") => ListItems(query["search"], int.Parse(query["page"]!), int.Parse(query["perpage"]!)),
-            ("GET", "collections") => Ok(new JsonObject { ["items"] = new JsonArray([.. Collections.Select(c => Collection(c.Key, c.Value))]) }),
-            ("GET", "collections/childrens") => Ok(new JsonObject { ["items"] = new JsonArray() }),
+            ("GET", "collections") => Ok(new JsonObject { ["items"] = new JsonArray([.. Collections.Where(c => !Parents.ContainsKey(c.Key)).Select(c => Collection(c.Key, c.Value))]) }),
+            ("GET", "collections/childrens") => Ok(new JsonObject { ["items"] = new JsonArray([.. Parents.Select(p => Collection(p.Key, Collections[p.Key], p.Value))]) }),
             ("POST", "collection") => CreateCollection((string)body!["title"]!),
             ("GET", _) => Items.TryGetValue(IdOf(resource), out var item) ? Ok(new JsonObject { ["item"] = Json(item) }) : new(HttpStatusCode.NotFound),
             ("PUT", _) => Move(IdOf(resource), (long)body!["collection"]!["$id"]!),
@@ -118,7 +119,10 @@ public class FakeRaindrop(TimeProvider clock) : HttpMessageHandler
     }
 
     private static long IdOf(string resource) => long.Parse(resource.Split('/')[1]);
-    private static JsonNode Collection(long id, string title) => new JsonObject { ["_id"] = id, ["title"] = title };
+    private static JsonNode Collection(long id, string title, long? parent = null) => new JsonObject
+    {
+        ["_id"] = id, ["title"] = title, ["parent"] = parent is null ? null : new JsonObject { ["$id"] = parent },
+    };
 
     private static JsonNode Json(Item item) => new JsonObject
     {

@@ -14,7 +14,7 @@ public record RaindropItem(
     DateTimeOffset? Created,
     RaindropRef? Collection);
 
-public record RaindropCollection([property: JsonPropertyName("_id")] long Id, string? Title);
+public record RaindropCollection([property: JsonPropertyName("_id")] long Id, string? Title, RaindropRef? Parent = null);
 
 public record RaindropUser([property: JsonPropertyName("_id")] long Id, string? FullName);
 

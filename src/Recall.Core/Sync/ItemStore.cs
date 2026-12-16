@@ -8,8 +8,6 @@ namespace Recall.Core.Sync;
 /// <summary>Applies a service's view of the user's items to the local copy. Applying the same page twice changes nothing.</summary>
 public class ItemStore(AppDbContext db, TimeProvider clock)
 {
-    private const int MaxReference = 200;
-
     /// <summary>
     /// Saves a page of items in one transaction, together with whatever the adapter needs to remember about its
     /// progress. Also renews the lease, so a run may take as long as it likes while it keeps saving.
@@ -28,6 +26,52 @@ public class ItemStore(AppDbContext db, TimeProvider clock)
         await db.SyncStates.Where(s => s.ConnectionId == connection.Id)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.LeaseUntil, lease), ct);
         await tx.CommitAsync(ct);
+    }
+
+    /// <summary>
+    /// Refreshes the list of collections and keeps the user's choices. Pass all of them, and before the items, so that
+    /// something in an excluded collection is never briefly eligible.
+    /// </summary>
+    public async Task SaveCollectionsAsync(Connection connection, IReadOnlyList<RemoteCollection> collections, CancellationToken ct)
+    {
+        db.ChangeTracker.Clear();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.Settings.FromSql($"SELECT * FROM reminder_settings WHERE user_id = {connection.UserId} FOR SHARE").AsNoTracking().SingleAsync(ct);
+        var includeNew = await db.ConnectionSettings.Where(s => s.ConnectionId == connection.Id).Select(s => s.IncludeNewCollections).SingleAsync(ct);
+        var existing = await db.Collections.Where(c => c.ConnectionId == connection.Id).ToDictionaryAsync(c => c.Ref, ct);
+        var remote = collections.DistinctBy(c => c.Ref).ToDictionary(c => c.Ref);
+
+        foreach (var collection in remote.Values) Save(collection, depth: 0);
+        await db.SaveChangesAsync(ct);
+
+        // One that still holds items is kept, so an incomplete answer cannot make us forget what the user excluded.
+        var refs = remote.Keys.ToArray();
+        await db.Collections
+            .Where(c => c.ConnectionId == connection.Id && !refs.Contains(c.Ref)
+                && !db.Items.Any(i => i.ConnectionId == c.ConnectionId && i.CollectionRef == c.Ref && i.RemovedAt == null))
+            .ExecuteDeleteAsync(ct);
+        await tx.CommitAsync(ct);
+        db.ChangeTracker.Clear();
+
+        // A new collection does as the one it is in. That one may be new as well, hence the recursion.
+        ItemCollection Save(RemoteCollection collection, int depth)
+        {
+            if (!existing.TryGetValue(collection.Ref, out var saved))
+            {
+                var parent = depth < 50 && collection.ParentRef is not null && remote.TryGetValue(collection.ParentRef, out var p)
+                    ? Save(p, depth + 1) : null;
+                if (!existing.TryGetValue(collection.Ref, out saved)) // unless the parents go round in a circle
+                {
+                    saved = new() { ConnectionId = connection.Id, Ref = collection.Ref, Excluded = parent?.Excluded ?? !includeNew };
+                    existing[collection.Ref] = saved;
+                    db.Collections.Add(saved);
+                }
+            }
+
+            saved.Title = Clean(collection.Title);
+            saved.ParentRef = collection.ParentRef;
+            return saved;
+        }
     }
 
     /// <summary>Hides items that a completed full scan did not encounter. Call it from <c>saveProgress</c>.</summary>
@@ -75,7 +119,8 @@ public class ItemStore(AppDbContext db, TimeProvider clock)
             item.RemovedAt = null;
             if (item.MirrorRequestedAt is null)
             {
-                item.CollectionRef = remote.CollectionRef is { Length: > MaxReference } tooLong ? tooLong[..MaxReference] : remote.CollectionRef;
+                item.CollectionRef = remote.CollectionRef is { Length: > ItemCollection.MaxReference } tooLong
+                    ? tooLong[..ItemCollection.MaxReference] : remote.CollectionRef;
                 item.IsRevisited = remote.IsRevisited ?? item.IsRevisited;
             }
 
