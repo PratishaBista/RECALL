@@ -6,10 +6,10 @@ namespace Recall.Core.Data;
 public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<User> Users => Set<User>();
-    public DbSet<RaindropConnection> Connections => Set<RaindropConnection>();
+    public DbSet<Connection> Connections => Set<Connection>();
     public DbSet<SyncState> SyncStates => Set<SyncState>();
     public DbSet<ReminderSettings> Settings => Set<ReminderSettings>();
-    public DbSet<Bookmark> Bookmarks => Set<Bookmark>();
+    public DbSet<Item> Items => Set<Item>();
     public DbSet<Reminder> Reminders => Set<Reminder>();
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
     public DbSet<PushDelivery> PushDeliveries => Set<PushDelivery>();
@@ -17,6 +17,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     protected override void ConfigureConventions(ModelConfigurationBuilder builder)
     {
         builder.Properties<ConnectionStatus>().HaveConversion<string>().HaveMaxLength(20);
+        builder.Properties<ItemKind>().HaveConversion<string>().HaveMaxLength(20);
         builder.Properties<ReminderOutcome>().HaveConversion<string>().HaveMaxLength(20);
         builder.Properties<DeliveryStatus>().HaveConversion<string>().HaveMaxLength(20);
     }
@@ -26,25 +27,27 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         model.Entity<User>(e =>
         {
             e.ToTable("users");
-            e.HasIndex(x => x.RaindropUserId).IsUnique();
             e.Property(x => x.DisplayName).HasMaxLength(200);
-            e.HasOne(x => x.Connection).WithOne().HasForeignKey<RaindropConnection>(x => x.UserId);
-            e.HasOne(x => x.Sync).WithOne().HasForeignKey<SyncState>(x => x.UserId);
             e.HasOne(x => x.Settings).WithOne().HasForeignKey<ReminderSettings>(x => x.UserId);
+            e.HasMany(x => x.Connections).WithOne().HasForeignKey(x => x.UserId);
         });
 
-        model.Entity<RaindropConnection>(e =>
+        model.Entity<Connection>(e =>
         {
-            e.ToTable("raindrop_connections");
-            e.HasKey(x => x.UserId);
+            e.ToTable("connections");
+            e.Property(x => x.Service).HasMaxLength(40);
+            e.Property(x => x.ExternalAccountId).HasMaxLength(200);
+            e.HasIndex(x => new { x.Service, x.ExternalAccountId }).IsUnique();
+            e.HasIndex(x => new { x.UserId, x.Service }).IsUnique();
+            e.HasAlternateKey(x => new { x.Id, x.UserId }); // target of the foreign key on items
+            e.HasOne(x => x.Sync).WithOne().HasForeignKey<SyncState>(x => x.ConnectionId);
         });
 
         model.Entity<SyncState>(e =>
         {
             e.ToTable("sync_states");
-            e.HasKey(x => x.UserId);
+            e.HasKey(x => x.ConnectionId);
             e.HasIndex(x => x.NextSyncAt);
-            e.Property(x => x.ChangeMarker).HasMaxLength(64);
             e.Property(x => x.LastError).HasMaxLength(500);
         });
 
@@ -63,26 +66,31 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.NextSlotAt);
         });
 
-        model.Entity<Bookmark>(e =>
+        model.Entity<Item>(e =>
         {
-            e.ToTable("bookmarks");
-            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
-            e.HasIndex(x => new { x.UserId, x.RaindropId }).IsUnique();
+            e.ToTable("items");
+            e.Property(x => x.ExternalId).HasMaxLength(200);
+            e.Property(x => x.CollectionRef).HasMaxLength(200);
+
+            // Includes the user, so an item can never belong to someone other than the owner of its connection.
+            e.HasOne<Connection>().WithMany().HasForeignKey(x => new { x.ConnectionId, x.UserId })
+                .HasPrincipalKey(x => new { x.Id, x.UserId }).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.ConnectionId, x.ExternalId }).IsUnique();
 
             // Matches the scheduler's ORDER BY exactly, so picking the next reminder is an index range read.
             e.HasIndex(x => new { x.UserId, x.PostponedUntil, x.NextDueAt })
-                .HasFilter("removed_at IS NULL").HasDatabaseName("ix_bookmarks_queue");
+                .HasFilter("removed_at IS NULL").HasDatabaseName("ix_items_queue");
 
-            e.HasIndex(x => x.MoveNextAttemptAt)
-                .HasFilter("move_requested_at IS NOT NULL").HasDatabaseName("ix_bookmarks_pending_move");
+            e.HasIndex(x => x.MirrorNextAttemptAt)
+                .HasFilter("mirror_requested_at IS NOT NULL").HasDatabaseName("ix_items_pending_mirror");
         });
 
         model.Entity<Reminder>(e =>
         {
             e.ToTable("reminders");
             e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
-            e.HasOne(x => x.Bookmark).WithMany().HasForeignKey(x => x.BookmarkId).OnDelete(DeleteBehavior.Cascade);
-            e.HasIndex(x => new { x.UserId, x.SlotAt, x.BookmarkId }).IsUnique();
+            e.HasOne(x => x.Item).WithMany().HasForeignKey(x => x.ItemId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.UserId, x.SlotAt, x.ItemId }).IsUnique();
             e.HasIndex(x => x.SlotAt);
         });
 
@@ -102,6 +110,9 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.NextAttemptAt)
                 .HasFilter("status IN ('Pending', 'Sending')").HasDatabaseName("ix_push_deliveries_outbox");
         });
+
+        // Tables that belong to a single service are configured next to its adapter.
+        model.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
 
         UseSnakeCaseColumns(model);
     }

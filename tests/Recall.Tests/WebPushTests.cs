@@ -100,8 +100,8 @@ public class WebPushTests
     [Fact]
     public void Payload_always_fits_into_one_message()
     {
-        var bookmark = new Bookmark { Title = string.Concat(Enumerable.Repeat("\U0001F4A7", 500)), Link = "https://x.test/" + new string('a', 5000), Domain = new string('ü', 300) };
-        var payload = PushPayload.For(new Reminder { Bookmark = bookmark });
+        var bookmark = new Item { Title = string.Concat(Enumerable.Repeat("\U0001F4A7", 500)), Link = "https://x.test/" + new string('a', 5000), Domain = new string('ü', 300) };
+        var payload = PushPayload.For(new Reminder { Item = bookmark });
 
         Assert.True(payload.ToBytes().Length <= WebPushEncryption.MaxPlaintextLength);
         Assert.Null(payload.Url);

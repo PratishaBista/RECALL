@@ -9,6 +9,6 @@ public class Retention(AppDbContext db, TimeProvider clock)
     {
         var now = clock.GetUtcNow();
         await db.Reminders.Where(r => r.SlotAt < now.AddDays(-90)).ExecuteDeleteAsync(ct);
-        await db.Bookmarks.Where(b => b.RemovedAt < now.AddDays(-90)).ExecuteDeleteAsync(ct);
+        await db.Items.Where(i => i.RemovedAt < now.AddDays(-90)).ExecuteDeleteAsync(ct);
     }
 }

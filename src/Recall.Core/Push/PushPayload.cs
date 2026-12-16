@@ -18,14 +18,14 @@ public record PushPayload(string Tag, string Title, string Body, Guid? BookmarkI
 
     public static PushPayload For(Reminder reminder)
     {
-        var bookmark = reminder.Bookmark;
-        var title = bookmark.Title.Length > 0 ? bookmark.Title : bookmark.Link;
+        var item = reminder.Item;
+        var title = item.Title.Length > 0 ? item.Title : item.Link;
         return new(
             reminder.Id.ToString("N"),
             Truncate(title, MaxTitle),
-            $"Time to revisit · {Truncate(bookmark.Domain, 100)}",
-            bookmark.Id,
-            bookmark.Link.Length <= MaxUrl ? bookmark.Link : null); // otherwise the click opens the app
+            $"Time to revisit · {Truncate(item.Domain, 100)}",
+            item.Id,
+            item.Link.Length <= MaxUrl ? item.Link : null); // otherwise the click opens the app
     }
 
     public byte[] ToBytes() => JsonSerializer.SerializeToUtf8Bytes(this, Json);

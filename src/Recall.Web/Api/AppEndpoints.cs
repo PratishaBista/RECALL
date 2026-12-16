@@ -34,11 +34,11 @@ public static class AppEndpoints
             return Results.NoContent();
         });
 
-        secured.MapPost("/bookmarks/{id:guid}/revisited", async (Guid id, BookmarkActions actions, HttpContext http, CancellationToken ct) =>
+        secured.MapPost("/bookmarks/{id:guid}/revisited", async (Guid id, ItemActions actions, HttpContext http, CancellationToken ct) =>
             await actions.MarkRevisitedAsync(http.User.UserId(), id, ct) ? Results.NoContent() : Results.NotFound());
 
         secured.MapPost("/bookmarks/{id:guid}/postpone", async (
-            Guid id, PostponeRequest request, BookmarkActions actions, HttpContext http, CancellationToken ct) =>
+            Guid id, PostponeRequest request, ItemActions actions, HttpContext http, CancellationToken ct) =>
         {
             if (request.Days is < 1 or > ReminderSettings.MaxIntervalDays)
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["days"] = [$"Must be between 1 and {ReminderSettings.MaxIntervalDays}."] });
@@ -52,38 +52,41 @@ public static class AppEndpoints
     {
         var userId = http.User.UserId();
         var user = await db.Users.AsNoTracking()
-            .Include(u => u.Connection).Include(u => u.Sync).Include(u => u.Settings)
+            .Include(u => u.Settings).Include(u => u.Connections).ThenInclude(c => c.Sync)
             .SingleAsync(u => u.Id == userId, ct);
-        var (sync, settings, revisitedId) = (user.Sync, user.Settings, user.Connection.RevisitedCollectionId);
 
-        var counts = await db.Bookmarks.Where(b => b.UserId == userId && b.RemovedAt == null)
-            .GroupBy(b => b.MoveRequestedAt != null || b.CollectionId == revisitedId)
+        // The screen shows a single service until there is a second one.
+        var connection = user.Connections.OrderBy(c => c.CreatedAt).First();
+        var (sync, settings) = (connection.Sync, user.Settings);
+
+        var counts = await db.Items.Where(i => i.ConnectionId == connection.Id && i.RemovedAt == null)
+            .GroupBy(i => i.IsRevisited)
             .Select(g => new { Revisited = g.Key, Count = g.Count() }).ToListAsync(ct);
 
         var since = clock.GetUtcNow().AddDays(-14);
-        var recent = await db.Reminders.AsNoTracking().Include(r => r.Bookmark)
-            .Where(r => r.UserId == userId && r.Outcome == ReminderOutcome.Pending && r.SlotAt > since && r.Bookmark.RemovedAt == null)
+        var recent = await db.Reminders.AsNoTracking().Include(r => r.Item)
+            .Where(r => r.UserId == userId && r.Outcome == ReminderOutcome.Pending && r.SlotAt > since && r.Item.RemovedAt == null)
             .OrderByDescending(r => r.SlotAt).Take(ListLength * 2).ToListAsync(ct);
 
         return new(
             user.DisplayName,
             new(
-                NeedsReconnect: user.Connection.Status == ConnectionStatus.NeedsReconnect,
-                Scanning: sync.LastFullSyncAt is null,
+                NeedsReconnect: connection.Status == ConnectionStatus.NeedsReconnect,
+                Scanning: sync.LastSuccessAt is null,
                 sync.LastSuccessAt, sync.LastError,
                 Bookmarks: counts.Sum(c => c.Count),
                 Revisited: counts.Where(c => c.Revisited).Sum(c => c.Count),
-                Expected: sync.RemoteCount),
+                Expected: sync.ExpectedItems),
             new(settings.Enabled, settings.TimeZone, settings.NotificationTimes, settings.IntervalDays,
                 settings.RemindRevisited, settings.RevisitedIntervalDays, settings.BookmarksPerReminder),
             settings.NextSlotAt,
             Devices: await db.PushSubscriptions.CountAsync(s => s.UserId == userId, ct),
             vapid.PublicKey,
-            Due: await upcoming.CountDueAsync(settings, revisitedId, ct),
-            Recent: [.. recent.DistinctBy(r => r.BookmarkId).Take(ListLength).Select(r => ToDto(r.Bookmark, r.SlotAt, revisitedId))],
-            Upcoming: [.. (await upcoming.GetAsync(settings, revisitedId, ListLength, ct)).Select(u => ToDto(u.Bookmark, u.At, revisitedId))]);
+            Due: await upcoming.CountDueAsync(settings, ct),
+            Recent: [.. recent.DistinctBy(r => r.ItemId).Take(ListLength).Select(r => ToDto(r.Item, r.SlotAt))],
+            Upcoming: [.. (await upcoming.GetAsync(settings, ListLength, ct)).Select(u => ToDto(u.Item, u.At))]);
     }
 
-    private static BookmarkDto ToDto(Bookmark b, DateTimeOffset at, long? revisitedId) =>
-        new(b.Id, b.Title, b.Link, b.Domain, b.IsRevisited(revisitedId), at);
+    private static BookmarkDto ToDto(Item i, DateTimeOffset at) =>
+        new(i.Id, i.Title, i.Link, i.Domain, i.IsRevisited, at);
 }

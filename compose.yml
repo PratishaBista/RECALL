@@ -9,7 +9,7 @@ x-app: &app
     Raindrop__ClientId: ${RAINDROP_CLIENT_ID:?see .env.example}
     Raindrop__ClientSecret: ${RAINDROP_CLIENT_SECRET:?see .env.example}
     Raindrop__RequireOAuthState: ${RAINDROP_REQUIRE_OAUTH_STATE:-false}
-    Raindrop__SyncIntervalMinutes: ${SYNC_INTERVAL_MINUTES:-10}
+    App__SyncIntervalMinutes: ${SYNC_INTERVAL_MINUTES:-10}
     Vapid__Subject: ${VAPID_SUBJECT:?see .env.example}
     Vapid__PublicKey: ${VAPID_PUBLIC_KEY:?see .env.example}
     Vapid__PrivateKey: ${VAPID_PRIVATE_KEY:?see .env.example}

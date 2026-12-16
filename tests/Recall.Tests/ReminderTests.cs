@@ -13,14 +13,14 @@ public class ReminderTests(PostgresFixture postgres)
     private static Task<bool> ScheduleAsync(TestApp app) => app.RunAsync<ReminderScheduler, bool>(s => s.ProcessNextAsync(default));
     private static Task<bool> DispatchAsync(TestApp app) => app.RunAsync<DeliveryDispatcher, bool>(s => s.ProcessBatchAsync(default));
     private static Task<List<Reminder>> RemindersAsync(TestApp app) =>
-        app.DbAsync(db => db.Reminders.AsNoTracking().Include(r => r.Bookmark).OrderBy(r => r.Id).ToListAsync());
+        app.DbAsync(db => db.Reminders.AsNoTracking().Include(r => r.Item).OrderBy(r => r.Id).ToListAsync());
 
     /// <summary>Bookmarks 1..n, the first saved longest ago and all overdue.</summary>
     private async Task<TestApp> WithBookmarksAsync(int count, Action<ReminderSettings>? configure = null)
     {
         var app = await TestApp.CreateAsync(postgres, configure);
         for (var i = 1; i <= count; i++) app.Raindrop.Add(i, TestApp.Start.AddDays(-100 + i));
-        await app.RunAsync<SyncService, bool>(s => s.ProcessNextAsync(default));
+        await app.RunAsync<SyncRunner, bool>(s => s.ProcessNextAsync(default));
         return app;
     }
 
@@ -36,7 +36,7 @@ public class ReminderTests(PostgresFixture postgres)
         Assert.True(await DispatchAsync(app));
         Assert.False(await DispatchAsync(app));
 
-        Assert.Equal(1, Assert.Single(await RemindersAsync(app)).Bookmark.RaindropId);
+        Assert.Equal("1", Assert.Single(await RemindersAsync(app)).Item.ExternalId);
         Assert.Single(app.Push.Sent);
     }
 
@@ -63,7 +63,7 @@ public class ReminderTests(PostgresFixture postgres)
             await ScheduleAsync(app);
         }
 
-        Assert.Equal([1, 2, 3, 1, 2, 3], (await RemindersAsync(app)).Select(r => r.Bookmark.RaindropId));
+        Assert.Equal(["1", "2", "3", "1", "2", "3"], (await RemindersAsync(app)).Select(r => r.Item.ExternalId));
     }
 
     [Fact]
@@ -105,14 +105,14 @@ public class ReminderTests(PostgresFixture postgres)
     {
         await using var app = await WithBookmarksAsync(5);
         var id = (await app.BookmarkAsync(4)).Id;
-        await app.RunAsync<BookmarkActions, bool>(a => a.PostponeAsync(app.UserId, id, 1, default));
+        await app.RunAsync<ItemActions, bool>(a => a.PostponeAsync(app.UserId, id, 1, default));
 
         app.Clock.Advance(TimeSpan.FromHours(1));
         await ScheduleAsync(app);
         app.Clock.Advance(TimeSpan.FromDays(1));
         await ScheduleAsync(app);
 
-        Assert.Equal([1, 4], (await RemindersAsync(app)).Select(r => r.Bookmark.RaindropId));
+        Assert.Equal(["1", "4"], (await RemindersAsync(app)).Select(r => r.Item.ExternalId));
         Assert.Null((await app.BookmarkAsync(4)).PostponedUntil);
     }
 
@@ -121,7 +121,7 @@ public class ReminderTests(PostgresFixture postgres)
     {
         await using var app = await WithBookmarksAsync(1, s => s.RemindRevisited = false);
         var id = (await app.BookmarkAsync(1)).Id;
-        await app.RunAsync<BookmarkActions, bool>(a => a.MarkRevisitedAsync(app.UserId, id, default));
+        await app.RunAsync<ItemActions, bool>(a => a.MarkRevisitedAsync(app.UserId, id, default));
 
         app.Clock.Advance(TimeSpan.FromDays(31) + TimeSpan.FromHours(1));
         await ScheduleAsync(app);
@@ -139,9 +139,9 @@ public class ReminderTests(PostgresFixture postgres)
         await using var app = await WithBookmarksAsync(1);
         app.Clock.Advance(TimeSpan.FromHours(1));
         await ScheduleAsync(app);
-        await app.RunAsync<BookmarkActions, bool>(a => a.MarkRevisitedAsync(app.UserId, Guid.Empty, default)); // unknown: no effect
+        await app.RunAsync<ItemActions, bool>(a => a.MarkRevisitedAsync(app.UserId, Guid.Empty, default)); // unknown: no effect
         var id = (await app.BookmarkAsync(1)).Id;
-        await app.RunAsync<BookmarkActions, bool>(a => a.PostponeAsync(app.UserId, id, 3, default));
+        await app.RunAsync<ItemActions, bool>(a => a.PostponeAsync(app.UserId, id, 3, default));
 
         Assert.False(await DispatchAsync(app));
         Assert.Empty(app.Push.Sent);
@@ -155,12 +155,12 @@ public class ReminderTests(PostgresFixture postgres)
         var id = (await app.BookmarkAsync(1)).Id;
         var stranger = new User
         {
-            RaindropUserId = 99, Connection = new(), Sync = new() { NextSyncAt = TestApp.Start.AddYears(1) },
+            Connections = [TestApp.NewConnection("raindrop", "99")],
             Settings = new() { NextSlotAt = TestApp.Start.AddYears(1) },
         };
         await app.DbAsync(async db => { db.Add(stranger); return await db.SaveChangesAsync(); });
 
-        Assert.False(await app.RunAsync<BookmarkActions, bool>(a => a.PostponeAsync(stranger.Id, id, 1, default)));
+        Assert.False(await app.RunAsync<ItemActions, bool>(a => a.PostponeAsync(stranger.Id, id, 1, default)));
     }
 
     [Fact]
@@ -244,7 +244,7 @@ public class ReminderTests(PostgresFixture postgres)
     {
         await using var app = await WithBookmarksAsync(2);
         var postponed = (await app.BookmarkAsync(2)).Id;
-        await app.RunAsync<BookmarkActions, bool>(a => a.PostponeAsync(app.UserId, postponed, 5, default));
+        await app.RunAsync<ItemActions, bool>(a => a.PostponeAsync(app.UserId, postponed, 5, default));
 
         await app.RunAsync<SettingsService, int>(async s =>
         {
@@ -262,9 +262,9 @@ public class ReminderTests(PostgresFixture postgres)
     {
         await using var app = await WithBookmarksAsync(4, s => s.BookmarksPerReminder = 2);
         var id = (await app.BookmarkAsync(3)).Id;
-        await app.RunAsync<BookmarkActions, bool>(a => a.PostponeAsync(app.UserId, id, 1, default));
+        await app.RunAsync<ItemActions, bool>(a => a.PostponeAsync(app.UserId, id, 1, default));
         var settings = await app.DbAsync(db => db.Settings.AsNoTracking().SingleAsync());
-        var preview = await app.RunAsync<UpcomingReminders, List<UpcomingReminder>>(u => u.GetAsync(settings, null, 4, default));
+        var preview = await app.RunAsync<UpcomingReminders, List<UpcomingReminder>>(u => u.GetAsync(settings, 4, default));
 
         app.Clock.Advance(TimeSpan.FromHours(1));
         await ScheduleAsync(app);
@@ -272,7 +272,7 @@ public class ReminderTests(PostgresFixture postgres)
         await ScheduleAsync(app);
 
         Assert.Equal(
-            (await RemindersAsync(app)).Select(r => (r.SlotAt, r.BookmarkId)).Order(),
-            preview.Select(p => (p.At, p.Bookmark.Id)).Order());
+            (await RemindersAsync(app)).Select(r => (r.SlotAt, r.ItemId)).Order(),
+            preview.Select(p => (p.At, p.Item.Id)).Order());
     }
 }

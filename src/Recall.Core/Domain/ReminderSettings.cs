@@ -15,7 +15,7 @@ public class ReminderSettings
     /// <summary>Local wall-clock times at which reminders go out.</summary>
     public List<TimeOnly> NotificationTimes { get; set; } = [new(9, 0)];
 
-    /// <summary>Minimum number of days before the same bookmark comes round again.</summary>
+    /// <summary>Minimum number of days before the same item comes round again.</summary>
     public int IntervalDays { get; set; } = 7;
     public bool RemindRevisited { get; set; } = true;
     public int RevisitedIntervalDays { get; set; } = 30;

@@ -42,7 +42,7 @@ public class DeliveryDispatcher(
         var deliveries = await db.PushDeliveries.AsNoTracking()
             .Where(d => claimed.Contains(d.Id))
             .Include(d => d.Subscription)
-            .Include(d => d.Reminder).ThenInclude(r => r.Bookmark)
+            .Include(d => d.Reminder).ThenInclude(r => r.Item)
             .ToListAsync(ct);
 
         // Sent in parallel because one slow push service should not hold up the others; recorded one by one because a

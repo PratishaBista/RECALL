@@ -4,57 +4,57 @@ using Recall.Core.Domain;
 
 namespace Recall.Core.Reminders;
 
-public record UpcomingReminder(DateTimeOffset At, Bookmark Bookmark);
+public record UpcomingReminder(DateTimeOffset At, Item Item);
 
-/// <summary>Predicts which bookmarks the scheduler will pick, by playing its rules forward.</summary>
+/// <summary>Predicts which items the scheduler will pick, by playing its rules forward.</summary>
 public class UpcomingReminders(AppDbContext db, TimeProvider clock)
 {
-    public async Task<List<UpcomingReminder>> GetAsync(ReminderSettings settings, long? revisitedId, int count, CancellationToken ct)
+    public async Task<List<UpcomingReminder>> GetAsync(ReminderSettings settings, int count, CancellationToken ct)
     {
         if (settings.NextSlotAt is not { } nextSlot) return [];
         var now = clock.GetUtcNow();
 
-        var eligible = Eligible(settings, revisitedId);
-        var overdue = await eligible.Where(b => b.NextDueAt <= now)
-            .OrderBy(b => b.PostponedUntil).ThenBy(b => b.NextDueAt).Take(count).ToListAsync(ct);
-        var later = await eligible.Where(b => b.NextDueAt > now)
-            .OrderBy(b => b.NextDueAt).Take(count).ToListAsync(ct);
+        var eligible = Eligible(settings);
+        var overdue = await eligible.Where(i => i.NextDueAt <= now)
+            .OrderBy(i => i.PostponedUntil).ThenBy(i => i.NextDueAt).Take(count).ToListAsync(ct);
+        var later = await eligible.Where(i => i.NextDueAt > now)
+            .OrderBy(i => i.NextDueAt).Take(count).ToListAsync(ct);
 
         var slots = SlotCalculator.Enumerate(nextSlot, settings.TimeZone, settings.NotificationTimes).Prepend(nextSlot);
         return Plan(slots, [.. overdue, .. later], settings.BookmarksPerReminder, count);
     }
 
-    public Task<int> CountDueAsync(ReminderSettings settings, long? revisitedId, CancellationToken ct)
+    public Task<int> CountDueAsync(ReminderSettings settings, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
-        return Eligible(settings, revisitedId).CountAsync(b => b.NextDueAt <= now, ct);
+        return Eligible(settings).CountAsync(i => i.NextDueAt <= now, ct);
     }
 
     public static List<UpcomingReminder> Plan(
-        IEnumerable<DateTimeOffset> slots, List<Bookmark> candidates, int perSlot, int count)
+        IEnumerable<DateTimeOffset> slots, List<Item> candidates, int perSlot, int count)
     {
         var plan = new List<UpcomingReminder>();
         var waiting = candidates
-            .OrderBy(b => b.PostponedUntil is null).ThenBy(b => b.PostponedUntil).ThenBy(b => b.NextDueAt).ToList();
+            .OrderBy(i => i.PostponedUntil is null).ThenBy(i => i.PostponedUntil).ThenBy(i => i.NextDueAt).ToList();
 
         foreach (var slot in slots)
         {
             if (waiting.Count == 0 || plan.Count >= count) break;
-            foreach (var bookmark in waiting.Where(b => b.NextDueAt <= slot).Take(perSlot).ToList())
+            foreach (var item in waiting.Where(i => i.NextDueAt <= slot).Take(perSlot).ToList())
             {
-                plan.Add(new(slot, bookmark));
-                waiting.Remove(bookmark);
+                plan.Add(new(slot, item));
+                waiting.Remove(item);
             }
         }
 
         return [.. plan.Take(count)];
     }
 
-    private IQueryable<Bookmark> Eligible(ReminderSettings settings, long? revisitedId)
+    private IQueryable<Item> Eligible(ReminderSettings settings)
     {
-        var query = db.Bookmarks.AsNoTracking().Where(b => b.UserId == settings.UserId && b.RemovedAt == null);
+        var query = db.Items.AsNoTracking().Where(i => i.UserId == settings.UserId && i.RemovedAt == null);
         return settings.RemindRevisited
             ? query
-            : query.Where(b => b.MoveRequestedAt == null && b.CollectionId != revisitedId);
+            : query.Where(i => !i.IsRevisited);
     }
 }

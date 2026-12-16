@@ -1,8 +1,8 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using Recall.Core.Domain;
-using Recall.Core.Raindrop;
 using Recall.Core.Reminders;
+using Recall.Core.Services;
 using Recall.Core.Sync;
 using Recall.Tests.Support;
 
@@ -11,9 +11,9 @@ namespace Recall.Tests;
 [Collection(PostgresCollection.Name)]
 public class SyncTests(PostgresFixture postgres)
 {
-    private static Task<bool> SyncAsync(TestApp app) => app.RunAsync<SyncService, bool>(s => s.ProcessNextAsync(default));
+    private static Task<bool> SyncAsync(TestApp app) => app.RunAsync<SyncRunner, bool>(s => s.ProcessNextAsync(default));
 
-    private static Task<int> ActiveCountAsync(TestApp app) => app.DbAsync(db => db.Bookmarks.CountAsync(b => b.RemovedAt == null));
+    private static Task<int> ActiveCountAsync(TestApp app) => app.DbAsync(db => db.Items.CountAsync(b => b.RemovedAt == null));
 
     private static async Task<TestApp> SyncedAsync(PostgresFixture postgres, int bookmarks)
     {
@@ -31,7 +31,7 @@ public class SyncTests(PostgresFixture postgres)
 
         Assert.Equal(120, await ActiveCountAsync(app));
         Assert.Equal("Revisited", Assert.Single(app.Raindrop.Collections).Value);
-        Assert.NotNull((await app.SyncStateAsync()).LastFullSyncAt);
+        Assert.NotNull((await app.RaindropStateAsync()).LastFullSyncAt);
         Assert.False(await SyncAsync(app)); // not due again yet
     }
 
@@ -45,7 +45,7 @@ public class SyncTests(PostgresFixture postgres)
         await SyncAsync(app);
 
         Assert.Equal(0, app.Raindrop.CountRequests("POST"));
-        Assert.Equal(77, await app.DbAsync(db => db.Connections.Select(c => c.RevisitedCollectionId).SingleAsync()));
+        Assert.Equal(77, (await app.RaindropStateAsync()).RevisitedCollectionId);
     }
 
     [Fact]
@@ -111,7 +111,7 @@ public class SyncTests(PostgresFixture postgres)
         await SyncAsync(app);
 
         var paused = await app.SyncStateAsync();
-        Assert.Equal(1, paused.ScanNextPage);
+        Assert.Equal(1, (await app.RaindropStateAsync()).ScanNextPage);
         Assert.Equal(TestApp.Start.AddSeconds(40), paused.NextSyncAt);
         Assert.Null(paused.LastError);
         Assert.Equal(50, await ActiveCountAsync(app));
@@ -182,7 +182,7 @@ public class SyncTests(PostgresFixture postgres)
         app.Clock.Advance(TimeSpan.FromDays(13.5));
 
         var tokens = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ =>
-            app.RunAsync<RaindropTokenService, string>(s => s.CallAsync(app.UserId, Task.FromResult, default))));
+            app.RunAsync<ConnectionTokens, string>(s => s.CallAsync(app.ConnectionId, Task.FromResult, default))));
 
         Assert.Equal(1, app.Raindrop.Refreshes);
         Assert.Single(tokens.Distinct());
@@ -216,21 +216,21 @@ public class SyncTests(PostgresFixture postgres)
         await using var app = await SyncedAsync(postgres, 3);
         var id = (await app.BookmarkAsync(2)).Id;
 
-        Assert.True(await app.RunAsync<BookmarkActions, bool>(a => a.MarkRevisitedAsync(app.UserId, id, default)));
-        Assert.True(await app.RunAsync<BookmarkActions, bool>(a => a.MarkRevisitedAsync(app.UserId, id, default)));
+        Assert.True(await app.RunAsync<ItemActions, bool>(a => a.MarkRevisitedAsync(app.UserId, id, default)));
+        Assert.True(await app.RunAsync<ItemActions, bool>(a => a.MarkRevisitedAsync(app.UserId, id, default)));
 
         // Raindrop still reports the old collection; that must not undo the user's action.
         app.Clock.Advance(TimeSpan.FromHours(25));
         await SyncAsync(app);
-        Assert.NotNull((await app.BookmarkAsync(2)).MoveRequestedAt);
+        Assert.NotNull((await app.BookmarkAsync(2)).MirrorRequestedAt);
 
         Assert.True(await MoveAsync(app));
         Assert.False(await MoveAsync(app));
 
         var bookmark = await app.BookmarkAsync(2);
-        Assert.Null(bookmark.MoveRequestedAt);
-        Assert.Equal(app.Raindrop.Items[2].CollectionId, bookmark.CollectionId);
-        Assert.Equal("Revisited", app.Raindrop.Collections[bookmark.CollectionId]);
+        Assert.Null(bookmark.MirrorRequestedAt);
+        Assert.Equal(app.Raindrop.Items[2].CollectionId.ToString(), (await ResyncedAsync(app)).CollectionRef);
+        Assert.Equal("Revisited", app.Raindrop.Collections[app.Raindrop.Items[2].CollectionId]);
         Assert.Equal(1, app.Raindrop.CountRequests("PUT"));
         Assert.Null(bookmark.RemovedAt); // still part of the reminder cycle
         Assert.Equal(TestApp.Start.AddDays(30), bookmark.NextDueAt);
@@ -242,10 +242,10 @@ public class SyncTests(PostgresFixture postgres)
         await using var app = await SyncedAsync(postgres, 1);
         var id = (await app.BookmarkAsync(1)).Id;
         app.Raindrop.Collections.Clear();
-        await app.RunAsync<BookmarkActions, bool>(a => a.MarkRevisitedAsync(app.UserId, id, default));
+        await app.RunAsync<ItemActions, bool>(a => a.MarkRevisitedAsync(app.UserId, id, default));
 
         Assert.True(await MoveAsync(app));
-        Assert.NotNull((await app.BookmarkAsync(1)).MoveRequestedAt);
+        Assert.NotNull((await app.BookmarkAsync(1)).MirrorRequestedAt);
 
         app.Clock.Advance(TimeSpan.FromMinutes(2));
         await SyncAsync(app);
@@ -265,5 +265,12 @@ public class SyncTests(PostgresFixture postgres)
         Assert.Equal(app.Clock.GetUtcNow().AddDays(30), (await app.BookmarkAsync(1)).NextDueAt);
     }
 
-    private static Task<bool> MoveAsync(TestApp app) => app.RunAsync<RevisitedMover, bool>(m => m.ProcessNextAsync(default));
+    private static async Task<Item> ResyncedAsync(TestApp app)
+    {
+        app.Clock.Advance(TimeSpan.FromMinutes(11));
+        await SyncAsync(app);
+        return await app.BookmarkAsync(2);
+    }
+
+    private static Task<bool> MoveAsync(TestApp app) => app.RunAsync<RevisitedOutbox, bool>(m => m.ProcessNextAsync(default));
 }

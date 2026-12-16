@@ -1,49 +1,55 @@
 using Microsoft.EntityFrameworkCore;
 using Recall.Core.Data;
 using Recall.Core.Domain;
-using Recall.Core.Raindrop;
+using Recall.Core.Services;
 using Recall.Core.Reminders;
 
 namespace Recall.Web;
 
-/// <summary>Completes the OAuth flow. The Raindrop account doubles as the identity, so there is no separate sign-up.</summary>
-public class SignInService(
-    AppDbContext db, RaindropOAuthClient oauth, RaindropClient raindrop, RaindropTokenService tokenService, TimeProvider clock)
+/// <summary>
+/// Completes the OAuth flow. An account at a service doubles as proof of identity, so there is no separate sign-up:
+/// whoever controls a connected account is its user.
+/// </summary>
+public class SignInService(AppDbContext db, ConnectionTokens connectionTokens, TimeProvider clock)
 {
-    public async Task<Guid> CompleteAsync(string code, string? timeZone, CancellationToken ct)
+    public async Task<Guid> CompleteAsync(IOAuthProvider provider, string code, string? timeZone, CancellationToken ct)
     {
-        var tokens = await oauth.ExchangeCodeAsync(code, ct);
-        var profile = await raindrop.GetUserAsync(tokens.AccessToken!, ct);
+        var account = await provider.CompleteAsync(code, ct);
         var now = clock.GetUtcNow();
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         // Serialises simultaneous first sign-ins of the same account.
-        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock({profile.Id})", ct);
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({provider.Service + ":" + account.Id}, 0))", ct);
 
-        var user = await db.Users.Include(u => u.Connection).Include(u => u.Sync)
-            .SingleOrDefaultAsync(u => u.RaindropUserId == profile.Id, ct);
-        if (user is null)
+        var connection = await db.Connections.Include(c => c.Sync)
+            .SingleOrDefaultAsync(c => c.Service == provider.Service && c.ExternalAccountId == account.Id, ct);
+        User user;
+        if (connection is null)
         {
             var settings = new ReminderSettings();
             if (timeZone is not null && SlotCalculator.IsValidTimeZone(timeZone)) settings.TimeZone = timeZone;
             settings.NextSlotAt = SlotCalculator.Next(now, settings.TimeZone, settings.NotificationTimes);
 
-            user = new User
+            connection = new Connection
             {
-                RaindropUserId = profile.Id,
+                Service = provider.Service,
+                ExternalAccountId = account.Id,
                 CreatedAt = now,
-                Connection = new RaindropConnection(),
                 Sync = new SyncState(),
-                Settings = settings,
             };
+            user = new User { CreatedAt = now, Settings = settings, Connections = [connection] };
             db.Users.Add(user);
         }
+        else
+        {
+            user = await db.Users.SingleAsync(u => u.Id == connection.UserId, ct);
+        }
 
-        var name = profile.FullName ?? "";
+        var name = account.DisplayName;
         user.DisplayName = name.Length <= 200 ? name : name[..200];
-        tokenService.Store(user.Connection, tokens);
-        user.Sync.NextSyncAt = now;
+        connectionTokens.Store(connection, account.Tokens);
+        connection.Sync.NextSyncAt = now;
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
