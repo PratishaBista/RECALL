@@ -107,6 +107,26 @@ public class WebTests(PostgresFixture postgres) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Settings_of_a_service_can_be_changed_through_the_api()
+    {
+        var client = Browser();
+        await FinishAsync(client, $"code=good-code&state={await StartAsync(client)}");
+        var service = (await client.GetFromJsonAsync<JsonObject>("/api/overview"))!["services"]![0]!;
+        var url = $"/api/services/{(string)service["id"]!}";
+
+        var weekend = new { days = 96, times = new[] { "11:00:00" }, itemsPerReminder = 2 };
+        var input = new { paused = false, intervalDays = 14, remindRevisited = true, revisitedIntervalDays = 60, schedules = new[] { weekend } };
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PutAsJsonAsync(url + "/settings", input)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync(url + "/settings", input with { intervalDays = 0 })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync(url + "/collections", new { includeNew = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PutAsJsonAsync($"/api/services/{Guid.NewGuid()}/settings", input)).StatusCode);
+
+        var saved = (await client.GetFromJsonAsync<JsonObject>("/api/overview"))!["services"]![0]!["settings"]!;
+        Assert.Equal(14, (int)saved["intervalDays"]!);
+        Assert.Equal(96, (int)saved["schedules"]![0]!["days"]!);
+    }
+
+    [Fact]
     public async Task Deleting_the_account_removes_all_data_and_ends_other_sessions()
     {
         var (first, second) = (Browser(), Browser());

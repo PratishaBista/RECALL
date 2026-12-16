@@ -12,6 +12,7 @@ export async function api(method, path, body) {
       method,
       headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
+      keepalive: method !== 'GET', // a change made just before the page closes still arrives
     });
   } catch {
     throw new ApiError(0, { detail: 'You appear to be offline.' });

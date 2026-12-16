@@ -45,13 +45,22 @@ async function subscribe(vapidPublicKey) {
     await subscription.unsubscribe();
     subscription = null;
   }
-  subscription ??= await registration.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: vapidPublicKey,
-  });
+  try {
+    subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidPublicKey });
+  } catch (error) {
+    console.error(error);
+    throw new Error(await explainFailure());
+  }
 
   const { endpoint, keys } = subscription.toJSON();
   await api('PUT', '/push-subscriptions', { endpoint, p256dh: keys.p256dh, auth: keys.auth });
+}
+
+/** The browser's own message says what failed but not what to do about it. */
+async function explainFailure() {
+  return await navigator.brave?.isBrave()
+    ? 'Brave blocks notifications by default. Turn on "Use Google services for push messaging" in brave://settings/privacy, quit Brave completely and try again.'
+    : 'The browser could not register for notifications. Check your connection and try again.';
 }
 
 function toBase64Url(buffer) {
