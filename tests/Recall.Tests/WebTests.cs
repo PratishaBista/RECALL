@@ -96,12 +96,11 @@ public class WebTests(PostgresFixture postgres) : IAsyncLifetime
 
         var settings = await client.PutAsJsonAsync("/api/settings", new
         {
-            enabled = true, timeZone = "Nowhere", notificationTimes = Array.Empty<string>(), intervalDays = 0,
-            remindRevisited = true, revisitedIntervalDays = 30, bookmarksPerReminder = 1,
+            enabled = true, timeZone = "Nowhere", schedules = new[] { new { days = 0, times = new[] { "09:00:00" }, itemsPerReminder = 1 } },
         });
         Assert.Equal(HttpStatusCode.BadRequest, settings.StatusCode);
         var errors = (JsonObject)(await settings.Content.ReadFromJsonAsync<JsonObject>())!["errors"]!;
-        Assert.Equal(["intervalDays", "notificationTimes", "timeZone"], errors.Select(e => e.Key).Order());
+        Assert.Equal(["schedules", "timeZone"], errors.Select(e => e.Key).Order());
 
         var push = await client.PutAsJsonAsync("/api/push-subscriptions", new { endpoint = "https://10.0.0.1/", p256dh = "x", auth = "y" });
         Assert.Equal(HttpStatusCode.BadRequest, push.StatusCode);

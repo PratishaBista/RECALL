@@ -53,18 +53,18 @@ public class ItemActions(AppDbContext db, IEnumerable<IRevisitedMirror> mirrors,
     }
 
     private async Task<bool> ActAsync(
-        Guid userId, Guid itemId, ReminderOutcome outcome, Action<Item, ReminderSettings, DateTimeOffset> apply, CancellationToken ct)
+        Guid userId, Guid itemId, ReminderOutcome outcome, Action<Item, ConnectionSettings, DateTimeOffset> apply, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
         // Settings before items, the same lock order everywhere.
-        var settings = await db.Settings
-            .FromSql($"SELECT * FROM reminder_settings WHERE user_id = {userId} FOR SHARE").AsNoTracking().SingleAsync(ct);
+        await db.Settings.FromSql($"SELECT * FROM reminder_settings WHERE user_id = {userId} FOR SHARE").AsNoTracking().SingleAsync(ct);
         var item = await db.Items
             .FromSql($"SELECT * FROM items WHERE id = {itemId} AND user_id = {userId} AND removed_at IS NULL FOR UPDATE")
             .SingleOrDefaultAsync(ct);
         if (item is null) return false;
 
+        var settings = await db.ConnectionSettings.AsNoTracking().SingleAsync(s => s.ConnectionId == item.ConnectionId, ct);
         apply(item, settings, clock.GetUtcNow());
         await db.SaveChangesAsync(ct);
 

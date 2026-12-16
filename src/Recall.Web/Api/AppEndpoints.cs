@@ -6,20 +6,23 @@ using Recall.Core.Reminders;
 
 namespace Recall.Web.Api;
 
-public record BookmarkDto(Guid Id, string Title, string Link, string Domain, bool Revisited, DateTimeOffset At);
+public record ItemDto(Guid Id, string Service, string Title, string Link, string Domain, bool Revisited, DateTimeOffset At);
 
-public record SyncDto(
-    bool NeedsReconnect, bool Scanning, DateTimeOffset? LastSuccessAt, string? Error, int Bookmarks, int Revisited, int Expected);
+/// <param name="InRotation">Items that can come up: not muted, excluded, paused or switched off.</param>
+public record ServiceDto(
+    Guid Id, string Service, bool NeedsReconnect, DateTimeOffset? LastSuccessAt, string? Error,
+    int Items, int Expected, int Revisited, int Muted, int InRotation, ServiceSettingsInput Settings);
 
 public record OverviewDto(
-    string Name, SyncDto Sync, SettingsInput Settings, DateTimeOffset? NextReminderAt, int Devices, string VapidPublicKey,
-    int Due, IReadOnlyList<BookmarkDto> Recent, IReadOnlyList<BookmarkDto> Upcoming);
+    string Name, SettingsInput Settings, IReadOnlyList<ServiceDto> Services, int Devices, string VapidPublicKey, int Due,
+    IReadOnlyList<ItemDto> Recent, IReadOnlyList<ItemDto> Upcoming);
 
 public record PostponeRequest(int Days);
 
 public static class AppEndpoints
 {
-    private const int ListLength = 6;
+    private const int RecentLength = 8;
+    private const int UpcomingLength = 20;
     private const int MutedListLength = 200;
 
     public static void MapAppEndpoints(this RouteGroupBuilder api)
@@ -33,6 +36,13 @@ public static class AppEndpoints
             if (errors.Count > 0) return Results.ValidationProblem(errors);
             await settings.UpdateAsync(http.User.UserId(), input, ct);
             return Results.NoContent();
+        });
+
+        secured.MapPut("/services/{id:guid}/settings", async (
+            Guid id, ServiceSettingsInput input, SettingsService settings, HttpContext http, CancellationToken ct) =>
+        {
+            var errors = input.Validate();
+            return errors.Count > 0 ? Results.ValidationProblem(errors) : Found(await settings.UpdateServiceAsync(http.User.UserId(), id, input, ct));
         });
 
         secured.MapGet("/services/{id:guid}/collections", async (Guid id, CollectionChoices choices, HttpContext http, CancellationToken ct) =>
@@ -52,7 +62,8 @@ public static class AppEndpoints
             var items = await db.Items.AsNoTracking()
                 .Where(i => i.UserId == userId && i.MutedAt != null && i.RemovedAt == null)
                 .OrderByDescending(i => i.MutedAt).Take(MutedListLength).ToListAsync(ct);
-            return items.Select(i => ToDto(i, i.MutedAt!.Value));
+            var services = await db.Connections.Where(c => c.UserId == userId).ToDictionaryAsync(c => c.Id, c => c.Service, ct);
+            return items.Select(i => ToDto(i, i.MutedAt!.Value, services));
         });
     }
 
@@ -67,55 +78,61 @@ public static class AppEndpoints
         item.MapPost("/postpone", async (
             Guid id, PostponeRequest request, ItemActions actions, HttpContext http, CancellationToken ct) =>
         {
-            if (request.Days is < 1 or > ReminderSettings.MaxIntervalDays)
-                return Results.ValidationProblem(new Dictionary<string, string[]> { ["days"] = [$"Must be between 1 and {ReminderSettings.MaxIntervalDays}."] });
+            if (request.Days is < 1 or > ConnectionSettings.MaxIntervalDays)
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["days"] = [$"Must be between 1 and {ConnectionSettings.MaxIntervalDays}."] });
             return Found(await actions.PostponeAsync(http.User.UserId(), id, request.Days, ct));
         });
     }
 
     private static IResult Found(bool found) => found ? Results.NoContent() : Results.NotFound();
 
-    /// <summary>Everything the single screen shows, in one request.</summary>
+    /// <summary>Everything the app shows apart from lists opened on demand, in one request.</summary>
     private static async Task<OverviewDto> GetOverviewAsync(
-        HttpContext http, AppDbContext db, UpcomingReminders upcoming, VapidSigner vapid, TimeProvider clock, CancellationToken ct)
+        HttpContext http, AppDbContext db, ReminderQueue queue, UpcomingReminders upcoming, VapidSigner vapid, TimeProvider clock, CancellationToken ct)
     {
         var userId = http.User.UserId();
-        var user = await db.Users.AsNoTracking()
-            .Include(u => u.Settings).Include(u => u.Connections).ThenInclude(c => c.Sync)
+        var now = clock.GetUtcNow();
+        var user = await db.Users.AsNoTracking().AsSplitQuery()
+            .Include(u => u.Settings).Include(u => u.Schedules)
+            .Include(u => u.Connections).ThenInclude(c => c.Sync)
+            .Include(u => u.Connections).ThenInclude(c => c.Settings)
             .SingleAsync(u => u.Id == userId, ct);
+        var services = user.Connections.ToDictionary(c => c.Id, c => c.Service);
 
-        // The screen shows a single service until there is a second one.
-        var connection = user.Connections.OrderBy(c => c.CreatedAt).First();
-        var (sync, settings) = (connection.Sync, user.Settings);
+        var counts = await db.Items.Where(i => i.UserId == userId && i.RemovedAt == null).GroupBy(i => i.ConnectionId)
+            .Select(g => new { g.Key, All = g.Count(), Revisited = g.Count(i => i.IsRevisited), Muted = g.Count(i => i.MutedAt != null) })
+            .ToDictionaryAsync(g => g.Key, ct);
+        var inRotation = await queue.Eligible(userId).GroupBy(i => i.ConnectionId)
+            .Select(g => new { g.Key, All = g.Count(), Due = g.Count(i => i.NextDueAt <= now) }).ToDictionaryAsync(g => g.Key, ct);
 
-        var counts = await db.Items.Where(i => i.ConnectionId == connection.Id && i.RemovedAt == null)
-            .GroupBy(i => i.IsRevisited)
-            .Select(g => new { Revisited = g.Key, Count = g.Count() }).ToListAsync(ct);
-
-        var since = clock.GetUtcNow().AddDays(-14);
+        var since = now.AddDays(-14);
         var recent = await db.Reminders.AsNoTracking().Include(r => r.Item)
             .Where(r => r.UserId == userId && r.Outcome == ReminderOutcome.Pending && r.SlotAt > since && r.Item.RemovedAt == null)
-            .OrderByDescending(r => r.SlotAt).Take(ListLength * 2).ToListAsync(ct);
+            .OrderByDescending(r => r.SlotAt).Take(RecentLength * 2).ToListAsync(ct);
 
         return new(
             user.DisplayName,
-            new(
-                NeedsReconnect: connection.Status == ConnectionStatus.NeedsReconnect,
-                Scanning: sync.LastSuccessAt is null,
-                sync.LastSuccessAt, sync.LastError,
-                Bookmarks: counts.Sum(c => c.Count),
-                Revisited: counts.Where(c => c.Revisited).Sum(c => c.Count),
-                Expected: sync.ExpectedItems),
-            new(settings.Enabled, settings.TimeZone, settings.NotificationTimes, settings.IntervalDays,
-                settings.RemindRevisited, settings.RevisitedIntervalDays, settings.BookmarksPerReminder),
-            settings.NextSlotAt,
+            new(user.Settings.Enabled, user.Settings.TimeZone, SchedulesOf(user, null)),
+            [.. user.Connections.OrderBy(c => c.CreatedAt).Select(c =>
+            {
+                var count = counts.GetValueOrDefault(c.Id);
+                return new ServiceDto(
+                    c.Id, c.Service, c.Status == ConnectionStatus.NeedsReconnect, c.Sync.LastSuccessAt, c.Sync.LastError,
+                    Items: count?.All ?? 0, Expected: c.Sync.ExpectedItems, Revisited: count?.Revisited ?? 0, Muted: count?.Muted ?? 0,
+                    InRotation: inRotation.GetValueOrDefault(c.Id)?.All ?? 0,
+                    new(c.Settings.Paused, c.Settings.IntervalDays, c.Settings.RemindRevisited, c.Settings.RevisitedIntervalDays, SchedulesOf(user, c.Id)));
+            })],
             Devices: await db.PushSubscriptions.CountAsync(s => s.UserId == userId, ct),
             vapid.PublicKey,
-            Due: await upcoming.CountDueAsync(settings, ct),
-            Recent: [.. recent.DistinctBy(r => r.ItemId).Take(ListLength).Select(r => ToDto(r.Item, r.SlotAt))],
-            Upcoming: [.. (await upcoming.GetAsync(settings, ListLength, ct)).Select(u => ToDto(u.Item, u.At))]);
+            Due: inRotation.Values.Sum(r => r.Due),
+            Recent: [.. recent.DistinctBy(r => r.ItemId).Take(RecentLength).Select(r => ToDto(r.Item, r.SlotAt, services))],
+            Upcoming: [.. (await upcoming.GetAsync(userId, UpcomingLength, ct)).Select(u => ToDto(u.Item, u.At, services))]);
     }
 
-    private static BookmarkDto ToDto(Item i, DateTimeOffset at) =>
-        new(i.Id, i.Title, i.Link, i.Domain, i.IsRevisited, at);
+    private static List<ScheduleInput> SchedulesOf(User user, Guid? connectionId) =>
+        [.. user.Schedules.Where(s => s.ConnectionId == connectionId).OrderBy(s => s.Position)
+            .Select(s => new ScheduleInput(s.Days, s.Times, s.ItemsPerReminder))];
+
+    private static ItemDto ToDto(Item i, DateTimeOffset at, Dictionary<Guid, string> services) =>
+        new(i.Id, services[i.ConnectionId], i.Title, i.Link, i.Domain, i.IsRevisited, at);
 }

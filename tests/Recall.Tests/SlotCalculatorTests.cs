@@ -1,3 +1,4 @@
+using Recall.Core.Domain;
 using Recall.Core.Reminders;
 
 namespace Recall.Tests;
@@ -46,6 +47,21 @@ public class SlotCalculatorTests
     {
         var slots = SlotCalculator.Enumerate(Utc(2026, 10, 24, 12, 0), "Europe/Berlin", [new(2, 30)]).Take(2);
         Assert.Equal([Utc(2026, 10, 25, 0, 30), Utc(2026, 10, 26, 1, 30)], slots);
+    }
+
+    [Fact]
+    public void Skips_days_that_are_not_chosen_going_by_the_local_date()
+    {
+        // Saturday 02:00 in Nepal is still Friday in UTC. 14 March 2026 is a Saturday.
+        var slots = SlotCalculator.Enumerate(Utc(2026, 3, 10, 0, 0), "Asia/Kathmandu", [new(2, 0)], Weekdays.Saturday).Take(2);
+        Assert.Equal([Utc(2026, 3, 13, 20, 15), Utc(2026, 3, 20, 20, 15)], slots);
+    }
+
+    [Fact]
+    public void Chosen_days_keep_their_time_across_daylight_saving()
+    {
+        var slots = SlotCalculator.Enumerate(Utc(2026, 3, 22, 12, 0), "Europe/Berlin", [Nine], Weekdays.Sunday).Take(2);
+        Assert.Equal([Utc(2026, 3, 29, 7, 0), Utc(2026, 4, 5, 7, 0)], slots);
     }
 
     [Theory]
