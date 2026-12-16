@@ -1,9 +1,12 @@
-# Raindrop Reminder
+# Recall
 
-A small, installable web app that reminds you to go back to the bookmarks you saved in [Raindrop.io](https://raindrop.io). I didn't want to pay for Raindrop Pro's reminder feature, so I built a self-hosted version myself.
+<img src="src/Recall.Web/wwwroot/icons/icon.svg" alt="" width="72" align="right">
+
+A small, installable web app that reminds you to go back to the things you saved. It works with [Raindrop.io](https://raindrop.io) bookmarks, and is built so that other services can follow. I didn't want to pay for Raindrop Pro's reminder feature, so I built a self-hosted version myself.
 
 - Connects to your Raindrop.io account and keeps itself in sync. There is nothing to import or refresh.
-- Sends a push notification at the times you choose, with one or a few bookmarks each time.
+- Sends push notifications on the days and at the times you choose, with one or a few bookmarks each time. Weekdays and weekends can differ.
+- You decide what is worth it: leave out whole collections, or stop reminders for a single bookmark.
 - Open a bookmark, mark it as revisited, or postpone it, in the app or (where supported) right on the notification.
 - Revisited bookmarks move to a `Revisited` collection in Raindrop.io and can keep coming back at their own interval.
 
@@ -67,6 +70,10 @@ docker compose exec db pg_dump -U raindrop_reminder raindrop_reminder > backup.s
 ```
 
 The `keys` volume holds the keys that encrypt tokens and push subscriptions, so store the two backups separately. Without the keys a restored database still works, but users have to sign in and turn on notifications again.
+
+**Brave:** notifications are off by default. Turn on *Use Google services for push messaging* in `brave://settings/privacy` and quit Brave completely before trying again.
+
+**A test notification does not appear:** check that the system allows notifications from your browser and that *Do not disturb* is off.
 
 **iPhone and iPad:** open the site in Safari and add it to the Home Screen first. iOS 16.4 and later only offers push to installed web apps.
 
