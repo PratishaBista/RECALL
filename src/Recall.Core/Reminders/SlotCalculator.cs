@@ -38,6 +38,13 @@ public static class SlotCalculator
         }
     }
 
+    /// <summary>Midnight at the start of the day that many days from now, where the user is.</summary>
+    public static DateTimeOffset StartOfDay(DateTimeOffset now, string timeZone, int daysFromNow)
+    {
+        var zone = TimeZoneInfo.FindSystemTimeZoneById(timeZone);
+        return ToUtc(TimeZoneInfo.ConvertTime(now, zone).Date.AddDays(daysFromNow), zone);
+    }
+
     /// <summary>
     /// A time skipped by a clock change fires at the same distance past the gap (02:30 becomes 03:30); a time that occurs
     /// twice fires on its first occurrence only.
