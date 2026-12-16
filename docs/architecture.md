@@ -30,6 +30,8 @@ The core decides when something happens and makes sure that it does: claiming du
 
 "Revisited" is something Recall records itself. A service that cannot be told, or has no such idea, works without `IRevisitedMirror`.
 
+Items can be grouped into **collections**. An adapter passes the list to the core, which keeps the user's choice of which ones take part. A collection that still holds items is never forgotten, so an incomplete answer from a service cannot undo a choice.
+
 To add a service: create a folder under `Services`, implement the interfaces, and register them in `ServiceCollectionExtensions`. If it has to remember something of its own, it gets its own table, as `raindrop_state` does. `SecondServiceTests` contains a minimal example.
 
 There is no plugin system and no generic metadata column. The interfaces are modelled on one service and will probably need adjusting for the second.
@@ -54,18 +56,30 @@ What the [Raindrop API](https://developer.raindrop.io) does and does not offer s
 
 ## Reminders
 
-Each user has a `next_slot_at`: the next notification time, already converted to UTC. The scheduler handles a due slot in one transaction:
+A **schedule** is a set of days, times and a number of items. Users have one or more default schedules. A service can have its own, and then the defaults no longer apply to it.
 
-1. Lock the settings row (`FOR UPDATE SKIP LOCKED`).
-2. Pick the bookmarks that are due.
-3. Insert a reminder per bookmark and a delivery per device.
-4. Start the next interval of those bookmarks and set the next slot.
+Each schedule has a `next_slot_at`: its next time, already converted to UTC. The scheduler handles everything that is due for one user in one transaction:
+
+1. Lock the user's settings row (`FOR UPDATE SKIP LOCKED`).
+2. For each due schedule, pick items from the services it covers.
+3. Insert a reminder per item and a delivery per device.
+4. Start the next interval of those items and set the next slot.
+
+Claiming the user instead of a single schedule keeps the lock order simple, and schedules that are due together cannot pick the same item.
 
 Either all of it happens or none of it, so a slot is neither lost nor handled twice, with any number of workers.
 
-**Choosing bookmarks.** Postponed ones come first on their date, then those due the longest. The interval is therefore a minimum: with 500 bookmarks and one reminder a day, each comes round after 500 days, and all get their turn before one repeats.
+**What can come up.** Everything except items the user silenced, items in collections that are left out, and services that are paused. Revisited items follow the "revisited" setting instead of their collection, because marking one moves it to another collection in Raindrop. These rules are evaluated when choosing, so a change applies at once and touches no items.
 
-**Downtime.** When several slots were missed, only the latest counts, and only if it is less than three hours old. Nobody wants five notifications at once or a morning reminder at night.
+**Order.** Postponed items come first on their date. Then the services take turns, the one reminded of least recently first, each with what has been due the longest. Without turns a library of thousands would bury a service with ten items.
+
+`ReminderQueue` contains these rules. The scheduler and the "Coming up" list both use it, and tests compare the two.
+
+**Pace.** The interval is therefore a minimum: with 500 bookmarks and one reminder a day, each comes round after 500 days, and all get their turn before one repeats.
+
+**Postponing** counts in calendar days in the user's time zone. "Tomorrow" means from midnight, so it includes tomorrow's reminder at the same time.
+
+**Downtime.** When several slots were missed, also by several schedules, only the latest counts, and only if it is less than three hours old. Nobody wants five notifications at once or a morning reminder at night.
 
 **Time zones.** Times are stored as local time plus an IANA zone, and only the next slot is converted. "09:00" stays 09:00 across clock changes. A time skipped by a clock change moves past the gap. A repeated one fires once.
 
@@ -92,7 +106,7 @@ The `Revisited` collection is found by ID, then by name, and created only if bot
 
 ## Locking rules
 
-- Lock order is always settings, then items. This rules out deadlocks between settings changes, user actions, sync and the scheduler.
+- The settings row is the lock for everything that decides what comes up when: shared for user actions and sync, exclusive for the scheduler and for changing settings. Lock order is always settings, then schedules, then items. This rules out deadlocks between settings changes, user actions, sync and the scheduler.
 - No HTTP calls while holding a lock, with one exception: refreshing an access token. Raindrop returns a new refresh token each time, so two simultaneous refreshes could invalidate each other. The connection row stays locked for that one call, which has a 20 second limit.
 
 ## Security
@@ -114,5 +128,7 @@ The common NuGet packages for Web Push depend on Portable.BouncyCastle, which is
 
 - Changes made in Raindrop appear after up to one sync interval. Deletions can take up to an hour.
 - Whether `changedBookmarksDate` covers every kind of change is not documented. The daily full scan catches what it misses.
+- Marking a bookmark as revisited moves it out of its collection, so from then on the collection choice no longer applies to it.
+- A collection renamed or added in Raindrop without any change to a bookmark may only show up with the daily full scan.
 - Notification buttons do not exist on every platform, iOS in particular. The app offers the same actions.
 - The worker syncs one connection at a time. For many users, run more workers: `docker compose up -d --scale worker=3`.
