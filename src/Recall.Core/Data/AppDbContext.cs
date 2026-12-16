@@ -9,6 +9,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Connection> Connections => Set<Connection>();
     public DbSet<SyncState> SyncStates => Set<SyncState>();
     public DbSet<ReminderSettings> Settings => Set<ReminderSettings>();
+    public DbSet<Schedule> Schedules => Set<Schedule>();
     public DbSet<ConnectionSettings> ConnectionSettings => Set<ConnectionSettings>();
     public DbSet<ItemCollection> Collections => Set<ItemCollection>();
     public DbSet<Item> Items => Set<Item>();
@@ -31,6 +32,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.ToTable("users");
             e.Property(x => x.DisplayName).HasMaxLength(200);
             e.HasOne(x => x.Settings).WithOne().HasForeignKey<ReminderSettings>(x => x.UserId);
+            e.HasMany(x => x.Schedules).WithOne().HasForeignKey(x => x.UserId);
             e.HasMany(x => x.Connections).WithOne().HasForeignKey(x => x.UserId);
         });
 
@@ -41,14 +43,18 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.ExternalAccountId).HasMaxLength(200);
             e.HasIndex(x => new { x.Service, x.ExternalAccountId }).IsUnique();
             e.HasIndex(x => new { x.UserId, x.Service }).IsUnique();
-            e.HasAlternateKey(x => new { x.Id, x.UserId }); // target of the foreign key on items
+            e.HasAlternateKey(x => new { x.Id, x.UserId }); // target of the foreign keys that include the user
             e.HasOne(x => x.Sync).WithOne().HasForeignKey<SyncState>(x => x.ConnectionId);
             e.HasOne(x => x.Settings).WithOne().HasForeignKey<ConnectionSettings>(x => x.ConnectionId);
         });
 
         model.Entity<ConnectionSettings>(e =>
         {
-            e.ToTable("connection_settings");
+            e.ToTable("connection_settings", t =>
+            {
+                t.HasCheckConstraint("ck_connection_settings_interval", $"interval_days BETWEEN 1 AND {Domain.ConnectionSettings.MaxIntervalDays}");
+                t.HasCheckConstraint("ck_connection_settings_revisited_interval", $"revisited_interval_days BETWEEN 1 AND {Domain.ConnectionSettings.MaxIntervalDays}");
+            });
             e.HasKey(x => x.ConnectionId);
         });
 
@@ -71,16 +77,23 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
 
         model.Entity<ReminderSettings>(e =>
         {
-            e.ToTable("reminder_settings", t =>
-            {
-                t.HasCheckConstraint("ck_settings_interval", $"interval_days BETWEEN 1 AND {ReminderSettings.MaxIntervalDays}");
-                t.HasCheckConstraint("ck_settings_revisited_interval", $"revisited_interval_days BETWEEN 1 AND {ReminderSettings.MaxIntervalDays}");
-                t.HasCheckConstraint("ck_settings_batch", $"bookmarks_per_reminder BETWEEN 1 AND {ReminderSettings.MaxBookmarksPerReminder}");
-                t.HasCheckConstraint("ck_settings_times", $"cardinality(notification_times) BETWEEN 1 AND {ReminderSettings.MaxTimesPerDay}");
-                t.HasCheckConstraint("ck_settings_slot", "enabled = (next_slot_at IS NOT NULL)");
-            });
+            e.ToTable("reminder_settings");
             e.HasKey(x => x.UserId);
             e.Property(x => x.TimeZone).HasMaxLength(64);
+        });
+
+        model.Entity<Schedule>(e =>
+        {
+            e.ToTable("schedules", t =>
+            {
+                t.HasCheckConstraint("ck_schedules_days", $"days BETWEEN 1 AND {(int)Weekdays.All}");
+                t.HasCheckConstraint("ck_schedules_times", $"cardinality(times) BETWEEN 1 AND {Schedule.MaxTimes}");
+                t.HasCheckConstraint("ck_schedules_items", $"items_per_reminder BETWEEN 1 AND {Schedule.MaxItems}");
+            });
+
+            // As for items: a schedule can only be for a connection of the same user.
+            e.HasOne<Connection>().WithMany().HasForeignKey(x => new { x.ConnectionId, x.UserId })
+                .HasPrincipalKey(x => new { x.Id, x.UserId }).IsRequired(false).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => x.NextSlotAt);
         });
 
@@ -95,8 +108,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
                 .HasPrincipalKey(x => new { x.Id, x.UserId }).OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.ConnectionId, x.ExternalId }).IsUnique();
 
-            // Matches the scheduler's ORDER BY exactly, so picking the next reminder is an index range read.
-            e.HasIndex(x => new { x.UserId, x.PostponedUntil, x.NextDueAt })
+            // The order of ReminderQueue, so that whatever comes up next is read first.
+            e.HasIndex(x => new { x.ConnectionId, x.PostponedUntil, x.NextDueAt })
                 .HasFilter("removed_at IS NULL AND muted_at IS NULL").HasDatabaseName("ix_items_queue");
 
             e.HasIndex(x => x.MirrorNextAttemptAt)

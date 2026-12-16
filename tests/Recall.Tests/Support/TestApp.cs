@@ -86,18 +86,17 @@ public sealed class TestApp : IAsyncDisposable
     }
 
     /// <summary>Starts from an empty database with one connected user and one subscribed device.</summary>
-    public static async Task<TestApp> CreateAsync(PostgresFixture postgres, Action<ReminderSettings>? configure = null, Action<IServiceCollection>? addServices = null)
+    public static async Task<TestApp> CreateAsync(PostgresFixture postgres, Action<User>? configure = null, Action<IServiceCollection>? addServices = null)
     {
         var app = new TestApp(postgres.ConnectionString, addServices);
         await app.DbAsync(db => db.Users.ExecuteDeleteAsync());
 
-        var settings = new ReminderSettings { NextSlotAt = Start.AddHours(1) };
-        configure?.Invoke(settings);
         var user = new User
         {
-            CreatedAt = Start, Settings = settings,
+            CreatedAt = Start, Settings = new(), Schedules = [new() { NextSlotAt = Start.AddHours(1) }],
             Connections = [NewConnection(RaindropOAuth.ServiceName, app.Raindrop.UserId.ToString())],
         };
+        configure?.Invoke(user);
         app.UserId = user.Id;
         app.ConnectionId = user.Connections[0].Id;
         await app.RunAsync<ConnectionTokens, int>(t =>

@@ -35,11 +35,8 @@ public class CollectionTests(PostgresFixture postgres)
         app.RunAsync<CollectionChoices, bool>(c => c.UpdateAsync(
             app.UserId, app.ConnectionId, new(includeNew, choices.ToDictionary(x => x.Ref.ToString(), x => x.Included)), default));
 
-    private static async Task<List<string>> EligibleAsync(TestApp app)
-    {
-        var settings = await app.DbAsync(db => db.Settings.AsNoTracking().SingleAsync());
-        return await app.RunAsync<ReminderQueue, List<string>>(q => q.Eligible(settings).OrderBy(i => i.ExternalId).Select(i => i.ExternalId).ToListAsync());
-    }
+    private static Task<List<string>> EligibleAsync(TestApp app) =>
+        app.RunAsync<ReminderQueue, List<string>>(q => q.Eligible(app.UserId).OrderBy(i => i.ExternalId).Select(i => i.ExternalId).ToListAsync());
 
     private static async Task<Dictionary<string, CollectionDto>> ListAsync(TestApp app) =>
         (await app.RunAsync<CollectionChoices, CollectionList?>(c => c.GetAsync(app.UserId, app.ConnectionId, default)))!
@@ -131,7 +128,7 @@ public class CollectionTests(PostgresFixture postgres)
     public async Task Collections_of_someone_else_are_out_of_reach()
     {
         await using var app = await CreateAsync();
-        var stranger = new User { Connections = [TestApp.NewConnection("raindrop", "99")], Settings = new() { NextSlotAt = TestApp.Start.AddYears(1) } };
+        var stranger = new User { Connections = [TestApp.NewConnection("raindrop", "99")], Settings = new() };
         await app.DbAsync(async db => { db.Add(stranger); return await db.SaveChangesAsync(); });
 
         Assert.Null(await app.RunAsync<CollectionChoices, CollectionList?>(c => c.GetAsync(stranger.Id, app.ConnectionId, default)));

@@ -49,9 +49,16 @@ public class MigrationTests(PostgresFixture postgres)
         Assert.Equal((4, 1), (connection.Sync.ExpectedItems, connection.Sync.ConsecutiveFailures));
         var state = await db.Set<RaindropState>().SingleAsync();
         Assert.Equal((900L, null, 7), (state.RevisitedCollectionId!.Value, state.ChangeMarker, state.ScanNextPage));
-        Assert.Equal([new(9, 0), new(18, 15)], (await db.Settings.SingleAsync()).NotificationTimes);
 
-        Assert.True((await db.ConnectionSettings.SingleAsync()).IncludeNewCollections);
+        var general = await db.Settings.SingleAsync();
+        Assert.Equal((true, "Asia/Kathmandu"), (general.Enabled, general.TimeZone));
+        var schedule = await db.Schedules.SingleAsync();
+        Assert.Equal((null, Weekdays.All, 2, new DateTimeOffset(2026, 1, 6, 0, 0, 0, TimeSpan.Zero)),
+            (schedule.ConnectionId, schedule.Days, schedule.ItemsPerReminder, schedule.NextSlotAt!.Value));
+        Assert.Equal([new(9, 0), new(18, 15)], schedule.Times);
+        var settings = await db.ConnectionSettings.SingleAsync();
+        Assert.Equal((false, 9, true, 40, true),
+            (settings.Paused, settings.IntervalDays, settings.RemindRevisited, settings.RevisitedIntervalDays, settings.IncludeNewCollections));
 
         var items = await db.Items.OrderBy(i => i.ExternalId.Length).ThenBy(i => i.ExternalId).ToListAsync();
         Assert.Equal(["1", "2", "3", "9007199254740993"], items.Select(i => i.ExternalId));

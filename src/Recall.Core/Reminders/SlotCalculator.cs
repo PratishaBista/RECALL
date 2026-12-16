@@ -1,3 +1,5 @@
+using Recall.Core.Domain;
+
 namespace Recall.Core.Reminders;
 
 /// <summary>Turns local wall-clock notification times into UTC instants.</summary>
@@ -7,21 +9,26 @@ public static class SlotCalculator
         TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) && zone.HasIanaId;
 
     /// <summary>The first slot strictly after <paramref name="after"/>.</summary>
-    public static DateTimeOffset Next(DateTimeOffset after, string timeZone, IEnumerable<TimeOnly> times) =>
-        Enumerate(after, timeZone, times).First();
+    public static DateTimeOffset Next(
+        DateTimeOffset after, string timeZone, IEnumerable<TimeOnly> times, Weekdays days = Weekdays.All) =>
+        Enumerate(after, timeZone, times, days).First();
 
     /// <summary>All slots strictly after <paramref name="after"/>, in order, without end.</summary>
-    public static IEnumerable<DateTimeOffset> Enumerate(DateTimeOffset after, string timeZone, IEnumerable<TimeOnly> times)
+    public static IEnumerable<DateTimeOffset> Enumerate(
+        DateTimeOffset after, string timeZone, IEnumerable<TimeOnly> times, Weekdays days = Weekdays.All)
     {
         var zone = TimeZoneInfo.FindSystemTimeZoneById(timeZone);
         var ordered = times.Distinct().Order().ToArray();
         if (ordered.Length == 0) throw new ArgumentException("At least one notification time is required.", nameof(times));
+        if ((days & Weekdays.All) == 0) throw new ArgumentException("At least one day is required.", nameof(days));
 
         // Start a day early: near a UTC offset change the local date can lag behind.
         var date = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(after, zone).DateTime).AddDays(-1);
         var previous = after;
         for (; ; date = date.AddDays(1))
         {
+            // The day is the local one, so Saturday means Saturday where the user is.
+            if (!days.HasFlag((Weekdays)(1 << (((int)date.DayOfWeek + 6) % 7)))) continue;
             foreach (var instant in ordered.Select(t => ToUtc(date.ToDateTime(t), zone)).Order())
             {
                 if (instant <= previous) continue;

@@ -8,5 +8,6 @@ public class User
     public DateTimeOffset CreatedAt { get; init; }
 
     public ReminderSettings Settings { get; init; } = null!;
+    public List<Schedule> Schedules { get; init; } = [];
     public List<Connection> Connections { get; init; } = [];
 }

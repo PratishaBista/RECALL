@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Recall.Core.Data;
 using Recall.Core.Domain;
 
 namespace Recall.Core.Reminders;
@@ -6,46 +7,53 @@ namespace Recall.Core.Reminders;
 public record UpcomingReminder(DateTimeOffset At, Item Item);
 
 /// <summary>Predicts which items the scheduler will pick, by playing its rules forward.</summary>
-public class UpcomingReminders(ReminderQueue queue, TimeProvider clock)
+public class UpcomingReminders(AppDbContext db, ReminderQueue queue, TimeProvider clock)
 {
-    public async Task<List<UpcomingReminder>> GetAsync(ReminderSettings settings, int count, CancellationToken ct)
+    /// <summary>Further than any interval reaches. Ends the search when an item only becomes due in a distant future.</summary>
+    private static readonly TimeSpan Horizon = TimeSpan.FromDays(ConnectionSettings.MaxIntervalDays + 35);
+
+    public async Task<List<UpcomingReminder>> GetAsync(Guid userId, int count, CancellationToken ct)
     {
-        if (settings.NextSlotAt is not { } nextSlot) return [];
+        var timeZone = await db.Settings.Where(s => s.UserId == userId).Select(s => s.TimeZone).SingleAsync(ct);
+        var schedules = await db.Schedules.AsNoTracking().Where(s => s.UserId == userId && s.NextSlotAt != null).ToListAsync(ct);
+        var lastReminded = await db.ConnectionSettings
+            .Where(s => db.Connections.Any(c => c.Id == s.ConnectionId && c.UserId == userId))
+            .ToDictionaryAsync(s => s.ConnectionId, s => s.LastRemindedAt, ct);
+        var covered = schedules.ToDictionary(s => s.Id, s => ReminderQueue.Covered(s, schedules, lastReminded.Keys));
+
         var now = clock.GetUtcNow();
+        var waiting = new List<Item>();
+        foreach (var connectionId in covered.Values.SelectMany(c => c).Distinct())
+        {
+            var items = queue.Eligible(userId).Where(i => i.ConnectionId == connectionId).AsNoTracking();
+            waiting.AddRange(await ReminderQueue.InOrder(items.Where(i => i.NextDueAt <= now)).Take(count).ToListAsync(ct));
+            waiting.AddRange(await items.Where(i => i.NextDueAt > now).OrderBy(i => i.NextDueAt).Take(count).ToListAsync(ct));
+        }
 
-        var eligible = queue.Eligible(settings).AsNoTracking();
-        var overdue = await eligible.Where(i => i.NextDueAt <= now)
-            .OrderBy(i => i.PostponedUntil).ThenBy(i => i.NextDueAt).Take(count).ToListAsync(ct);
-        var later = await eligible.Where(i => i.NextDueAt > now)
-            .OrderBy(i => i.NextDueAt).Take(count).ToListAsync(ct);
-
-        var slots = SlotCalculator.Enumerate(nextSlot, settings.TimeZone, settings.NotificationTimes).Prepend(nextSlot);
-        return Plan(slots, [.. overdue, .. later], settings.BookmarksPerReminder, count);
-    }
-
-    public Task<int> CountDueAsync(ReminderSettings settings, CancellationToken ct)
-    {
-        var now = clock.GetUtcNow();
-        return queue.Eligible(settings).CountAsync(i => i.NextDueAt <= now, ct);
-    }
-
-    public static List<UpcomingReminder> Plan(
-        IEnumerable<DateTimeOffset> slots, List<Item> candidates, int perSlot, int count)
-    {
         var plan = new List<UpcomingReminder>();
-        var waiting = candidates
-            .OrderBy(i => i.PostponedUntil is null).ThenBy(i => i.PostponedUntil).ThenBy(i => i.NextDueAt).ToList();
-
-        foreach (var slot in slots)
+        foreach (var (schedule, slot) in Slots(schedules, timeZone).TakeWhile(s => s.At < now + Horizon))
         {
             if (waiting.Count == 0 || plan.Count >= count) break;
-            foreach (var item in waiting.Where(i => i.NextDueAt <= slot).Take(perSlot).ToList())
+            var due = waiting.Where(i => i.NextDueAt <= slot && covered[schedule.Id].Contains(i.ConnectionId));
+            foreach (var item in ReminderQueue.Choose(due, lastReminded, schedule.ItemsPerReminder))
             {
                 plan.Add(new(slot, item));
                 waiting.Remove(item);
+                lastReminded[item.ConnectionId] = slot;
             }
         }
 
         return [.. plan.Take(count)];
+    }
+
+    /// <summary>The slots of all schedules in the order the scheduler gets to them, without end.</summary>
+    private static IEnumerable<(Schedule Schedule, DateTimeOffset At)> Slots(List<Schedule> schedules, string timeZone)
+    {
+        var upcoming = new PriorityQueue<Schedule, (DateTimeOffset At, Guid Id)>(schedules.Select(s => (s, (s.NextSlotAt!.Value, s.Id))));
+        while (upcoming.TryDequeue(out var schedule, out var slot))
+        {
+            yield return (schedule, slot.At);
+            upcoming.Enqueue(schedule, (SlotCalculator.Next(slot.At, timeZone, schedule.Times, schedule.Days), schedule.Id));
+        }
     }
 }

@@ -15,8 +15,8 @@ public class ReminderScheduler(AppDbContext db, ReminderQueue queue, TimeProvide
     public static readonly TimeSpan DeliveryWindow = TimeSpan.FromHours(12);
 
     /// <summary>
-    /// Processes one due user. Choosing items, queueing deliveries and advancing to the next slot commit together,
-    /// so a slot is handled exactly once however many workers run and whenever they crash.
+    /// Processes all due schedules of one user. Choosing items, queueing deliveries and advancing to the next slot commit
+    /// together, so a slot is handled exactly once however many workers run and whenever they crash.
     /// </summary>
     public async Task<bool> ProcessNextAsync(CancellationToken ct)
     {
@@ -24,51 +24,78 @@ public class ReminderScheduler(AppDbContext db, ReminderQueue queue, TimeProvide
         var now = clock.GetUtcNow();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
 
+        // Claims the user rather than a schedule: that keeps the lock order, and schedules due together see each other.
         var settings = (await db.Settings.FromSql($"""
             SELECT * FROM reminder_settings
-            WHERE next_slot_at <= {now}
-            ORDER BY next_slot_at
+            WHERE user_id IN (SELECT user_id FROM schedules WHERE next_slot_at <= {now})
             LIMIT 1
             FOR UPDATE SKIP LOCKED
-            """).ToListAsync(ct)).SingleOrDefault();
+            """).AsNoTracking().ToListAsync(ct)).SingleOrDefault();
         if (settings is null) return false;
 
-        // Several slots may have passed during downtime. Only the latest counts, so users never get a burst.
-        var slot = SlotCalculator.Enumerate(settings.NextSlotAt!.Value, settings.TimeZone, settings.NotificationTimes)
-            .TakeWhile(s => s <= now)
-            .Append(settings.NextSlotAt.Value)
-            .Max();
-        settings.NextSlotAt = SlotCalculator.Next(now, settings.TimeZone, settings.NotificationTimes);
+        var schedules = await db.Schedules.Where(s => s.UserId == settings.UserId).ToListAsync(ct);
+        var due = new List<(Schedule Schedule, DateTimeOffset Slot)>();
+        foreach (var schedule in schedules.Where(s => s.NextSlotAt <= now))
+        {
+            // Several slots may have passed during downtime. Only the latest counts, so users never get a burst.
+            var slot = SlotCalculator.Enumerate(schedule.NextSlotAt!.Value, settings.TimeZone, schedule.Times, schedule.Days)
+                .TakeWhile(s => s <= now)
+                .Append(schedule.NextSlotAt.Value)
+                .Max();
+            due.Add((schedule, slot));
+            schedule.NextSlotAt = SlotCalculator.Next(now, settings.TimeZone, schedule.Times, schedule.Days);
+        }
 
-        if (now - slot <= MaxLateness) await CreateRemindersAsync(settings, slot, now, ct);
-        else logger.LogWarning("Skipped stale reminder slot {Slot} of {UserId}", slot, settings.UserId);
+        foreach (var (schedule, slot) in due.OrderBy(d => d.Slot).ThenBy(d => d.Schedule.Id))
+        {
+            // The same goes for several schedules that cover the same services.
+            var overtaken = due.Any(d => d.Schedule.ConnectionId == schedule.ConnectionId && d.Slot > slot);
+            if (overtaken || now - slot > MaxLateness)
+            {
+                logger.LogWarning("Skipped stale reminder slot {Slot} of {UserId}", slot, settings.UserId);
+                continue;
+            }
+
+            await CreateRemindersAsync(schedule, schedules, slot, now, ct);
+            await db.SaveChangesAsync(ct); // what this one took is no longer due for the next
+        }
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return true;
     }
 
-    private async Task CreateRemindersAsync(ReminderSettings settings, DateTimeOffset slot, DateTimeOffset now, CancellationToken ct)
+    private async Task CreateRemindersAsync(
+        Schedule schedule, List<Schedule> schedules, DateTimeOffset slot, DateTimeOffset now, CancellationToken ct)
     {
         // Without a device nobody would see the reminder, so the item keeps its place in the queue.
-        var subscriptions = await db.PushSubscriptions
-            .Where(s => s.UserId == settings.UserId).Select(s => s.Id).ToListAsync(ct);
+        var userId = schedule.UserId;
+        var subscriptions = await db.PushSubscriptions.Where(s => s.UserId == userId).Select(s => s.Id).ToListAsync(ct);
         if (subscriptions.Count == 0) return;
 
-        // Postponed items go first: the user asked for that date, the rest merely became eligible.
-        // Whatever makes an item eligible or due waits for the settings lock, so nothing changes in between.
-        var chosen = await queue.Eligible(settings).Where(i => i.NextDueAt <= now)
-            .OrderBy(i => i.PostponedUntil).ThenBy(i => i.NextDueAt).ThenBy(i => i.Id)
-            .Select(i => i.Id).Take(settings.BookmarksPerReminder).ToArrayAsync(ct);
+        var settings = await db.ConnectionSettings
+            .Where(s => db.Connections.Any(c => c.Id == s.ConnectionId && c.UserId == userId)).ToDictionaryAsync(s => s.ConnectionId, ct);
+        var due = new List<Item>();
+        foreach (var connectionId in ReminderQueue.Covered(schedule, schedules, settings.Keys))
+        {
+            due.AddRange(await ReminderQueue.InOrder(queue.Eligible(userId).Where(i => i.ConnectionId == connectionId && i.NextDueAt <= now))
+                .AsNoTracking().Take(schedule.ItemsPerReminder).ToListAsync(ct));
+        }
+
+        // Whatever makes an item eligible or due waits for the settings lock, so nothing changed since it was read.
+        var chosen = ReminderQueue.Choose(due, settings.ToDictionary(s => s.Key, s => s.Value.LastRemindedAt), schedule.ItemsPerReminder)
+            .Select(i => i.Id).ToArray();
         var items = await db.Items
             .FromSql($"SELECT * FROM items WHERE id = ANY({chosen}) AND removed_at IS NULL ORDER BY id FOR UPDATE").ToListAsync(ct);
 
         foreach (var item in items)
         {
-            item.StartCycle(slot, settings.IntervalFor(item.IsRevisited));
+            var service = settings[item.ConnectionId];
+            service.LastRemindedAt = slot;
+            item.StartCycle(slot, service.IntervalFor(item.IsRevisited));
             db.Reminders.Add(new Reminder
             {
-                UserId = settings.UserId,
+                UserId = userId,
                 ItemId = item.Id,
                 SlotAt = slot,
                 Deliveries = [.. subscriptions.Select(id => new PushDelivery
@@ -80,6 +107,6 @@ public class ReminderScheduler(AppDbContext db, ReminderQueue queue, TimeProvide
             });
         }
 
-        logger.LogInformation("Queued {Count} reminders for {UserId}", items.Count, settings.UserId);
+        logger.LogInformation("Queued {Count} reminders for {UserId}", items.Count, userId);
     }
 }

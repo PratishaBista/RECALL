@@ -92,8 +92,8 @@ public class ItemStore(AppDbContext db, TimeProvider clock)
 
         // Row locks keep user actions and the scheduler from interleaving. Settings before items, as everywhere.
         var now = clock.GetUtcNow();
-        var settings = await db.Settings
-            .FromSql($"SELECT * FROM reminder_settings WHERE user_id = {connection.UserId} FOR SHARE").AsNoTracking().SingleAsync(ct);
+        await db.Settings.FromSql($"SELECT * FROM reminder_settings WHERE user_id = {connection.UserId} FOR SHARE").AsNoTracking().SingleAsync(ct);
+        var settings = await db.ConnectionSettings.AsNoTracking().SingleAsync(s => s.ConnectionId == connection.Id, ct);
 
         var ids = items.Select(i => i.ExternalId).Distinct().ToArray();
         var existing = await db.Items

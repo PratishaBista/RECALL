@@ -29,7 +29,8 @@ public class SignInService(AppDbContext db, ConnectionTokens connectionTokens, T
         {
             var settings = new ReminderSettings();
             if (timeZone is not null && SlotCalculator.IsValidTimeZone(timeZone)) settings.TimeZone = timeZone;
-            settings.NextSlotAt = SlotCalculator.Next(now, settings.TimeZone, settings.NotificationTimes);
+            var schedule = new Schedule();
+            schedule.NextSlotAt = SlotCalculator.Next(now, settings.TimeZone, schedule.Times, schedule.Days);
 
             connection = new Connection
             {
@@ -39,7 +40,7 @@ public class SignInService(AppDbContext db, ConnectionTokens connectionTokens, T
                 Sync = new SyncState(),
                 Settings = new ConnectionSettings(),
             };
-            user = new User { CreatedAt = now, Settings = settings, Connections = [connection] };
+            user = new User { CreatedAt = now, Settings = settings, Schedules = [schedule], Connections = [connection] };
             db.Users.Add(user);
         }
         else

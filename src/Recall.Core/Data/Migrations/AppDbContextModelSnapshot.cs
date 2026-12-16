@@ -91,9 +91,34 @@ namespace Recall.Core.Data.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("include_new_collections");
 
+                    b.Property<int>("IntervalDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("interval_days");
+
+                    b.Property<DateTimeOffset?>("LastRemindedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_reminded_at");
+
+                    b.Property<bool>("Paused")
+                        .HasColumnType("boolean")
+                        .HasColumnName("paused");
+
+                    b.Property<bool>("RemindRevisited")
+                        .HasColumnType("boolean")
+                        .HasColumnName("remind_revisited");
+
+                    b.Property<int>("RevisitedIntervalDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("revisited_interval_days");
+
                     b.HasKey("ConnectionId");
 
-                    b.ToTable("connection_settings", (string)null);
+                    b.ToTable("connection_settings", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_connection_settings_interval", "interval_days BETWEEN 1 AND 365");
+
+                            t.HasCheckConstraint("ck_connection_settings_revisited_interval", "revisited_interval_days BETWEEN 1 AND 365");
+                        });
                 });
 
             modelBuilder.Entity("Recall.Core.Domain.Item", b =>
@@ -198,7 +223,7 @@ namespace Recall.Core.Data.Migrations
 
                     b.HasIndex("ConnectionId", "UserId");
 
-                    b.HasIndex("UserId", "PostponedUntil", "NextDueAt")
+                    b.HasIndex("ConnectionId", "PostponedUntil", "NextDueAt")
                         .HasDatabaseName("ix_items_queue")
                         .HasFilter("removed_at IS NULL AND muted_at IS NULL");
 
@@ -364,34 +389,9 @@ namespace Recall.Core.Data.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("user_id");
 
-                    b.Property<int>("BookmarksPerReminder")
-                        .HasColumnType("integer")
-                        .HasColumnName("bookmarks_per_reminder");
-
                     b.Property<bool>("Enabled")
                         .HasColumnType("boolean")
                         .HasColumnName("enabled");
-
-                    b.Property<int>("IntervalDays")
-                        .HasColumnType("integer")
-                        .HasColumnName("interval_days");
-
-                    b.Property<DateTimeOffset?>("NextSlotAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("next_slot_at");
-
-                    b.PrimitiveCollection<List<TimeOnly>>("NotificationTimes")
-                        .IsRequired()
-                        .HasColumnType("time without time zone[]")
-                        .HasColumnName("notification_times");
-
-                    b.Property<bool>("RemindRevisited")
-                        .HasColumnType("boolean")
-                        .HasColumnName("remind_revisited");
-
-                    b.Property<int>("RevisitedIntervalDays")
-                        .HasColumnType("integer")
-                        .HasColumnName("revisited_interval_days");
 
                     b.Property<string>("TimeZone")
                         .IsRequired()
@@ -401,19 +401,60 @@ namespace Recall.Core.Data.Migrations
 
                     b.HasKey("UserId");
 
+                    b.ToTable("reminder_settings", (string)null);
+                });
+
+            modelBuilder.Entity("Recall.Core.Domain.Schedule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<Guid?>("ConnectionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("connection_id");
+
+                    b.Property<int>("Days")
+                        .HasColumnType("integer")
+                        .HasColumnName("days");
+
+                    b.Property<int>("ItemsPerReminder")
+                        .HasColumnType("integer")
+                        .HasColumnName("items_per_reminder");
+
+                    b.Property<DateTimeOffset?>("NextSlotAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_slot_at");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer")
+                        .HasColumnName("position");
+
+                    b.PrimitiveCollection<List<TimeOnly>>("Times")
+                        .IsRequired()
+                        .HasColumnType("time without time zone[]")
+                        .HasColumnName("times");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id");
+
                     b.HasIndex("NextSlotAt");
 
-                    b.ToTable("reminder_settings", null, t =>
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("ConnectionId", "UserId");
+
+                    b.ToTable("schedules", null, t =>
                         {
-                            t.HasCheckConstraint("ck_settings_batch", "bookmarks_per_reminder BETWEEN 1 AND 5");
+                            t.HasCheckConstraint("ck_schedules_days", "days BETWEEN 1 AND 127");
 
-                            t.HasCheckConstraint("ck_settings_interval", "interval_days BETWEEN 1 AND 365");
+                            t.HasCheckConstraint("ck_schedules_items", "items_per_reminder BETWEEN 1 AND 5");
 
-                            t.HasCheckConstraint("ck_settings_revisited_interval", "revisited_interval_days BETWEEN 1 AND 365");
-
-                            t.HasCheckConstraint("ck_settings_slot", "enabled = (next_slot_at IS NOT NULL)");
-
-                            t.HasCheckConstraint("ck_settings_times", "cardinality(notification_times) BETWEEN 1 AND 6");
+                            t.HasCheckConstraint("ck_schedules_times", "cardinality(times) BETWEEN 1 AND 6");
                         });
                 });
 
@@ -600,6 +641,21 @@ namespace Recall.Core.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Recall.Core.Domain.Schedule", b =>
+                {
+                    b.HasOne("Recall.Core.Domain.User", null)
+                        .WithMany("Schedules")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Recall.Core.Domain.Connection", null)
+                        .WithMany()
+                        .HasForeignKey("ConnectionId", "UserId")
+                        .HasPrincipalKey("Id", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade);
+                });
+
             modelBuilder.Entity("Recall.Core.Domain.SyncState", b =>
                 {
                     b.HasOne("Recall.Core.Domain.Connection", null)
@@ -635,6 +691,8 @@ namespace Recall.Core.Data.Migrations
             modelBuilder.Entity("Recall.Core.Domain.User", b =>
                 {
                     b.Navigation("Connections");
+
+                    b.Navigation("Schedules");
 
                     b.Navigation("Settings")
                         .IsRequired();
