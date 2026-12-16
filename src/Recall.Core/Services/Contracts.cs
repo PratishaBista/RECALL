@@ -55,6 +55,9 @@ public record RemoteItem(
     string ExternalId, ItemKind Kind, string? Title, string? Link, string? Domain,
     DateTimeOffset? CreatedAt, string? CollectionRef, bool? IsRevisited);
 
+/// <param name="ParentRef">The collection this one is in, if any.</param>
+public record RemoteCollection(string Ref, string? ParentRef, string? Title);
+
 /// <summary>The service asked us to slow down.</summary>
 public class ServiceRateLimitedException(DateTimeOffset retryAt) : Exception($"Rate limit reached until {retryAt:O}.")
 {

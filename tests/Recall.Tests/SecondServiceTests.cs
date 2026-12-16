@@ -40,6 +40,7 @@ public class SecondServiceTests(PostgresFixture postgres)
             (await db.Users.Include(u => u.Connections).SingleAsync()).Connections.Add(connection);
             db.Entry(connection).State = EntityState.Added;
             db.Entry(connection.Sync).State = EntityState.Added;
+            db.Entry(connection.Settings).State = EntityState.Added;
             return await db.SaveChangesAsync();
         });
         return (app, connection.Id);

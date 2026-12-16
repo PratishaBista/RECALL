@@ -27,6 +27,7 @@ public class Connection
     public DateTimeOffset AccessTokenExpiresAt { get; set; }
 
     public SyncState Sync { get; init; } = null!;
+    public ConnectionSettings Settings { get; init; } = null!;
 }
 
 /// <summary>When a connection is synchronised next and how it went. Progress within a run belongs to the adapter.</summary>

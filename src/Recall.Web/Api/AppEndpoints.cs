@@ -35,6 +35,14 @@ public static class AppEndpoints
             return Results.NoContent();
         });
 
+        secured.MapGet("/services/{id:guid}/collections", async (Guid id, CollectionChoices choices, HttpContext http, CancellationToken ct) =>
+            await choices.GetAsync(http.User.UserId(), id, ct) is { } list ? Results.Ok(list) : Results.NotFound());
+        secured.MapPut("/services/{id:guid}/collections", async (
+            Guid id, CollectionChoicesInput input, CollectionChoices choices, HttpContext http, CancellationToken ct) =>
+            input.Included is null
+                ? Results.ValidationProblem(new Dictionary<string, string[]> { ["included"] = ["Required."] })
+                : Found(await choices.UpdateAsync(http.User.UserId(), id, input, ct)));
+
         MapItemActions(secured.MapGroup("/items/{id:guid}"));
         MapItemActions(secured.MapGroup("/bookmarks/{id:guid}")); // the old address, still used by notifications already on screen
 

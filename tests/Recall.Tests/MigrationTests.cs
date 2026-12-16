@@ -48,8 +48,10 @@ public class MigrationTests(PostgresFixture postgres)
             (connection.UserId, connection.Service, connection.ExternalAccountId, connection.ProtectedAccessToken, connection.ProtectedRefreshToken));
         Assert.Equal((4, 1), (connection.Sync.ExpectedItems, connection.Sync.ConsecutiveFailures));
         var state = await db.Set<RaindropState>().SingleAsync();
-        Assert.Equal((900L, "marker", 7), (state.RevisitedCollectionId!.Value, state.ChangeMarker, state.ScanNextPage));
+        Assert.Equal((900L, null, 7), (state.RevisitedCollectionId!.Value, state.ChangeMarker, state.ScanNextPage));
         Assert.Equal([new(9, 0), new(18, 15)], (await db.Settings.SingleAsync()).NotificationTimes);
+
+        Assert.True((await db.ConnectionSettings.SingleAsync()).IncludeNewCollections);
 
         var items = await db.Items.OrderBy(i => i.ExternalId.Length).ThenBy(i => i.ExternalId).ToListAsync();
         Assert.Equal(["1", "2", "3", "9007199254740993"], items.Select(i => i.ExternalId));

@@ -9,6 +9,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Connection> Connections => Set<Connection>();
     public DbSet<SyncState> SyncStates => Set<SyncState>();
     public DbSet<ReminderSettings> Settings => Set<ReminderSettings>();
+    public DbSet<ConnectionSettings> ConnectionSettings => Set<ConnectionSettings>();
+    public DbSet<ItemCollection> Collections => Set<ItemCollection>();
     public DbSet<Item> Items => Set<Item>();
     public DbSet<Reminder> Reminders => Set<Reminder>();
     public DbSet<PushSubscription> PushSubscriptions => Set<PushSubscription>();
@@ -41,6 +43,22 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => new { x.UserId, x.Service }).IsUnique();
             e.HasAlternateKey(x => new { x.Id, x.UserId }); // target of the foreign key on items
             e.HasOne(x => x.Sync).WithOne().HasForeignKey<SyncState>(x => x.ConnectionId);
+            e.HasOne(x => x.Settings).WithOne().HasForeignKey<ConnectionSettings>(x => x.ConnectionId);
+        });
+
+        model.Entity<ConnectionSettings>(e =>
+        {
+            e.ToTable("connection_settings");
+            e.HasKey(x => x.ConnectionId);
+        });
+
+        model.Entity<ItemCollection>(e =>
+        {
+            e.ToTable("collections");
+            e.HasKey(x => new { x.ConnectionId, x.Ref });
+            e.Property(x => x.Ref).HasMaxLength(ItemCollection.MaxReference);
+            e.Property(x => x.ParentRef).HasMaxLength(ItemCollection.MaxReference);
+            e.HasOne<Connection>().WithMany().HasForeignKey(x => x.ConnectionId).OnDelete(DeleteBehavior.Cascade);
         });
 
         model.Entity<SyncState>(e =>
@@ -70,7 +88,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.ToTable("items");
             e.Property(x => x.ExternalId).HasMaxLength(200);
-            e.Property(x => x.CollectionRef).HasMaxLength(200);
+            e.Property(x => x.CollectionRef).HasMaxLength(ItemCollection.MaxReference);
 
             // Includes the user, so an item can never belong to someone other than the owner of its connection.
             e.HasOne<Connection>().WithMany().HasForeignKey(x => new { x.ConnectionId, x.UserId })
