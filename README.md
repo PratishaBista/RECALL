@@ -4,7 +4,7 @@
 
 <h1 align="center">Recall</h1>
 
-I started this project because I did not want to pay for Raindrop.io's Pro reminder feature. So I built my own.
+I started this project because I did not want to pay for Raindrop.io's Pro reminder feature. 
 
 Right now it reminds me of the bookmarks I saved in [Raindrop.io](https://raindrop.io) and never opened again. Over time it might turn into a recall system for all the digital clutter I have.
 
@@ -17,7 +17,7 @@ Right now it reminds me of the bookmarks I saved in [Raindrop.io](https://raindr
 - Moves revisited bookmarks to a `Revisited` collection in Raindrop.io
 - Can be installed as an app on desktop and phone
 
-Built with ASP.NET Core 10, EF Core, PostgreSQL and plain JavaScript. How it works is explained in [docs/architecture.md](docs/architecture.md).
+Built with ASP.NET Core 10, EF Core, PostgreSQL and plain JavaScript.
 
 ## Running it
 
@@ -88,4 +88,4 @@ dotnet tool restore
 dotnet ef migrations add <Name> -p src/Recall.Core -o Data/Migrations
 ```
 
-The code is split into `src/Recall.Core` (the logic and the Raindrop.io integration), `src/Recall.Web` (the API and the web app) and `src/Recall.Worker` (sync and reminders in the background).
+
