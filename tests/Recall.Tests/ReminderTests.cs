@@ -117,6 +117,21 @@ public class ReminderTests(PostgresFixture postgres)
     }
 
     [Fact]
+    public async Task Postponing_until_tomorrow_includes_tomorrows_reminder()
+    {
+        await using var app = await WithBookmarksAsync(1);
+        app.Clock.Advance(TimeSpan.FromHours(1));
+        await ScheduleAsync(app);
+        app.Clock.Advance(TimeSpan.FromMinutes(5));
+        var id = (await app.BookmarkAsync(1)).Id;
+        await app.RunAsync<ItemActions, bool>(a => a.PostponeAsync(app.UserId, id, 1, default));
+
+        app.Clock.Advance(TimeSpan.FromDays(1) - TimeSpan.FromMinutes(5));
+        await ScheduleAsync(app);
+        Assert.Equal(2, (await RemindersAsync(app)).Count);
+    }
+
+    [Fact]
     public async Task Revisited_bookmarks_keep_coming_unless_switched_off()
     {
         await using var app = await WithBookmarksAsync(1, u => u.Connections[0].Settings.RemindRevisited = false);
@@ -282,7 +297,7 @@ public class ReminderTests(PostgresFixture postgres)
         });
 
         Assert.Equal(TestApp.Start.AddDays(-99 + 200), (await app.BookmarkAsync(1)).NextDueAt);
-        Assert.Equal(TestApp.Start.AddDays(5), (await app.BookmarkAsync(2)).NextDueAt);
+        Assert.Equal(TestApp.Start.Date.AddDays(5), (await app.BookmarkAsync(2)).NextDueAt.UtcDateTime);
         Assert.Equal(new DateTimeOffset(2026, 3, 10, 14, 15, 0, TimeSpan.Zero), await app.DbAsync(db => db.Schedules.Select(s => s.NextSlotAt).SingleAsync()));
     }
 

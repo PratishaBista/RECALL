@@ -64,6 +64,10 @@ public class SlotCalculatorTests
         Assert.Equal([Utc(2026, 3, 29, 7, 0), Utc(2026, 4, 5, 7, 0)], slots);
     }
 
+    [Fact]
+    public void Finds_midnight_where_the_user_is() =>
+        Assert.Equal(Utc(2026, 3, 11, 18, 15), SlotCalculator.StartOfDay(Utc(2026, 3, 10, 20, 0), "Asia/Kathmandu", 1));
+
     [Theory]
     [InlineData("Asia/Kathmandu", true)]
     [InlineData("Mars/Olympus", false)]

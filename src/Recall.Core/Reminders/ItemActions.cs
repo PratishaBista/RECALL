@@ -30,8 +30,16 @@ public class ItemActions(AppDbContext db, IEnumerable<IRevisitedMirror> mirrors,
         }, ct);
     }
 
-    public Task<bool> PostponeAsync(Guid userId, Guid itemId, int days, CancellationToken ct) =>
-        ActAsync(userId, itemId, ReminderOutcome.Postponed, (item, _, now) => item.Postpone(now.AddDays(days)), ct);
+    /// <summary>
+    /// Counts in calendar days. "Tomorrow", said just after today's reminder, has to include the one at the same time
+    /// tomorrow, which 24 hours from now would miss.
+    /// </summary>
+    public async Task<bool> PostponeAsync(Guid userId, Guid itemId, int days, CancellationToken ct)
+    {
+        var timeZone = await db.Settings.Where(s => s.UserId == userId).Select(s => s.TimeZone).SingleAsync(ct);
+        return await ActAsync(userId, itemId, ReminderOutcome.Postponed,
+            (item, _, now) => item.Postpone(SlotCalculator.StartOfDay(now, timeZone, days)), ct);
+    }
 
     /// <summary>Stops reminders about an item for good. Nothing changes at the service.</summary>
     public Task<bool> MuteAsync(Guid userId, Guid itemId, CancellationToken ct) =>
