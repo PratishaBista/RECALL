@@ -35,7 +35,7 @@ export function renderToday(view, app, entered) {
 
 function readyItem(item, app) {
   const meta = [formatDay(item.at, app.overview.settings.timeZone), site(item), item.revisited && 'revisited before'];
-  return h('li', {}, tile(item),
+  return h('li', {},
     h('div', { className: 'text' }, title(item), h('span', { className: 'meta' }, meta.filter(Boolean).join(' · '))),
     h('div', { className: 'actions' },
       h('button', { type: 'button', className: 'primary', onclick: run(() => revisited(item, app)) }, icon('check'), 'Revisited'),
@@ -54,7 +54,7 @@ function agenda(items, app) {
   return h('div', { className: 'card agenda' }, [...days].map(([day, list]) => h('div', { className: 'day' },
     h('h3', {}, day),
     h('ul', {}, list.map((item) => h('li', {},
-      h('time', { dateTime: item.at }, formatTime(item.at, timeZone)), tile(item),
+      h('time', { dateTime: item.at }, formatTime(item.at, timeZone)),
       h('div', { className: 'text' }, title(item),
         h('span', { className: 'meta' }, [site(item), item.revisited && 'revisited before'].filter(Boolean).join(' · '))),
       h('div', { className: 'actions' },
@@ -70,14 +70,6 @@ export function title(item) {
 }
 
 export const site = (item) => item.domain.replace(/^www\./, '');
-
-/** The site's initial in a colour of its own: rows can be told apart without asking other servers for icons. */
-export function tile(item) {
-  const name = site(item);
-  const element = h('span', { className: 'tile', 'aria-hidden': 'true' }, (name[0] ?? '?').toUpperCase());
-  element.style.setProperty('--hue', [...name].reduce((hash, c) => (hash * 31 + c.charCodeAt(0)) % 360, 7));
-  return element;
-}
 
 function iconButton(name, label, onclick) {
   return h('button', { type: 'button', className: 'icon', title: label, 'aria-label': label, onclick }, icon(name));

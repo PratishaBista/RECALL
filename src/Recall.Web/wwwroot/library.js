@@ -1,7 +1,7 @@
 import { api } from './api.js';
 import { autosave, card, h, icon, plural, row, run, toast, toggle } from './ui.js';
 import { scheduleEditor } from './schedule.js';
-import { site, tile, title } from './today.js';
+import { site, title } from './today.js';
 
 const NAMES = { raindrop: 'Raindrop.io' };
 
@@ -64,8 +64,7 @@ function drawService(service, app) {
   const figures = [[service.items, 'Saved'], [service.inRotation, 'Can come up'], [service.revisited, 'Revisited'], [service.muted, 'Silenced']];
   return h('div', {},
     h('div', { className: 'service' },
-      h('div', { className: 'service-name' }, tile({ domain: service.service }),
-        h('div', {}, h('strong', {}, NAMES[service.service] ?? service.service), h('span', { className: 'meta' }, status))),
+      h('strong', {}, NAMES[service.service] ?? service.service), h('span', { className: 'meta' }, status),
       h('dl', {}, figures.map(([count, label]) => h('div', {}, h('dt', {}, label), h('dd', {}, count.toLocaleString()))))),
     drawCollections(service, app),
     card('How often', null,
@@ -194,7 +193,7 @@ function descendants(node) {
 }
 
 function drawMuted(app) {
-  return card('Silenced', 'You are not reminded of these.', h('ul', { className: 'rows' }, muted.map((item) => h('li', {}, tile(item),
+  return card('Silenced', 'You are not reminded of these.', h('ul', { className: 'rows' }, muted.map((item) => h('li', {},
     h('div', { className: 'text' }, title(item), h('span', { className: 'meta' }, site(item))),
     h('button', {
       type: 'button',

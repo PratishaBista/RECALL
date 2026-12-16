@@ -108,12 +108,6 @@ nav a[aria-current] svg { color: var(--accent-strong); }
 
 /* Items */
 
-.tile {
-  flex: none; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: .65rem;
-  background: light-dark(oklch(.93 .045 var(--hue)), oklch(.33 .05 var(--hue)));
-  color: light-dark(oklch(.42 .09 var(--hue)), oklch(.86 .07 var(--hue)));
-  font-weight: 700;
-}
 .text { flex: 1; min-width: 0; }
 .text a { display: block; overflow: hidden; font-weight: 600; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
 .text a:hover { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 3px; }
@@ -121,9 +115,8 @@ nav a[aria-current] svg { color: var(--accent-strong); }
 .actions { display: flex; flex: none; gap: .4rem; }
 
 .ready { display: grid; gap: .7rem; }
-.ready li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .9rem; padding: 1.1rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); }
+.ready li { display: grid; gap: .9rem; padding: 1.1rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); }
 .ready .text a { font-size: 1.1rem; line-height: 1.35; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-.ready .actions { grid-column: 2; }
 
 .agenda h3 { padding: .9rem 1.1rem .2rem; color: var(--muted); font-size: .85rem; font-weight: 600; }
 .agenda .day { padding-bottom: .45rem; }
@@ -143,7 +136,6 @@ nav a[aria-current] svg { color: var(--accent-strong); }
 /* Library */
 
 .service { margin-top: 2rem; padding: 1.2rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); }
-.service-name { display: flex; align-items: center; gap: .85rem; }
 .service dl { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin-top: 1.2rem; }
 .service dl > div { display: flex; flex-direction: column; }
 .service dd { font-size: 1.35rem; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.2; }
@@ -220,10 +212,8 @@ nav a[aria-current] svg { color: var(--accent-strong); }
 }
 
 @media (max-width: 34rem) {
-  .ready .actions { grid-column: 1 / -1; }
   .ready .actions button:not(.icon) { flex: 1; }
   .agenda li { flex-wrap: wrap; row-gap: 0; }
-  .agenda li .tile { display: none; }
   .agenda .actions { flex-basis: 100%; padding-left: 4.4rem; margin-left: .2rem; }
   .agenda time { align-self: flex-start; padding-top: .12rem; }
   .row select { max-width: 11rem; }
